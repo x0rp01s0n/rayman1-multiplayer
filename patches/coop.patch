@@ -1,0 +1,2257 @@
+diff --git a/src/affiche.c b/src/affiche.c
+index 9dde564..ee05142 100644
+--- a/src/affiche.c
++++ b/src/affiche.c
+@@ -452,6 +452,10 @@ void debug_display_obj_id(obj_t* obj) {
+ //19A2C
+ void DISPLAY_ALL_OBJECTS(void) {
+     for (s32 current_display_prio = 7; current_display_prio >= 1; --current_display_prio) {
++        if (current_display_prio == 4) {
++            /* Teammates' Anti-Rayman ghosts sit behind the own Anti-Rayman (prio 4) and Rayman */
++            coop_render_remote_black_rays();
++        }
+         for (s32 i = 0; i < actobj.num_active_objects; ++i) {
+             obj_t* obj = level.objects + actobj.objects[i];
+             if (obj->id == debug_obj_id) {
+@@ -486,6 +490,7 @@ void DISPLAY_ALL_OBJECTS(void) {
+                 // Eat at Joe's: water buoys level
+                 if (obj->x >= 300) {
+                     display2(obj);
++                    coop_render_fill_below_water(obj);
+                     continue;
+                 }
+             } else {
+@@ -507,6 +512,9 @@ void DISPLAY_ALL_OBJECTS(void) {
+                     } break;
+                     default: {
+                         display2(obj);
++                        if (obj->type == TYPE_157_EAU) {
++                            coop_render_fill_below_water(obj);
++                        }
+ 
+                         // Added for debugging
+                         if (need_display_debug_info) {
+@@ -518,9 +526,11 @@ void DISPLAY_ALL_OBJECTS(void) {
+         }
+ 
+         if (current_display_prio == 3) {
++            coop_render_remote_players();
+             if ((gele || (ray.iframes_timer % (2 * display_mode + 2) <= display_mode) || (ray.iframes_timer > 90 && RayEvts.squashed))
+                     && ray.flags.alive && ray.is_active) {
+-                display2(&ray);
++                coop_render_local_player(&ray);
++                coop_render_local_bubble_overlay();
+                 DISPLAY_POING();
+             }
+         } else if (current_display_prio == 2 && nb_cymbal_in_map != 0) {
+diff --git a/src/bonus.c b/src/bonus.c
+index 655e896..8ac059c 100644
+--- a/src/bonus.c
++++ b/src/bonus.c
+@@ -18,7 +18,7 @@ void calc_left_time(void) {
+             if (left_time != 0) {
+                 ray.is_active = 1;
+                 left_time = 60 * allowed_time_in_seconds - map_time + 120;
+-                if (left_time == 0) {
++                if (left_time == 0 && !coop_is_client()) {
+                     if (nb_wiz != 0) {
+                         status_bar.num_wiz = nb_wiz_save;
+                         departlevel = 0;
+diff --git a/src/cage.c b/src/cage.c
+index b370a94..a1820db 100644
+--- a/src/cage.c
++++ b/src/cage.c
+@@ -34,6 +34,10 @@ void DoCagePoingCollision(obj_t* obj, s16 sprite) {
+         PlaySnd(17, obj->id);
+         lidol_source_obj = obj;
+         take_bonus(obj->id);
++        if (coop_is_host()) {
++            coop_host_broadcast_pickup(COOP_PICKUP_CAGE, 0u, (int16_t)world_index,
++                                       (int16_t)t_world_info[world_index].nb_cages);
++        }
+     }
+ }
+ 
+@@ -56,6 +60,12 @@ void DO_MEDAILLON_TOON(obj_t* obj) {
+ 
+ //28CA0
+ void DO_MEDAILLON_TOON_GELE(void) {
++    if (coop_is_client()) {
++        xmap = xmap_old;
++        ymap = ymap_old;
++        horloges(1);
++        return;
++    }
+     /* 3D050 80161850 -O2 -msoft-float */
+     for (s16 i = 0; i < actobj.num_active_objects; ++i) {
+         obj_t* obj = &level.objects[actobj.objects[i]];
+diff --git a/src/cheat.c b/src/cheat.c
+index 771c0f5..d0ba374 100644
+--- a/src/cheat.c
++++ b/src/cheat.c
+@@ -117,6 +117,8 @@ void PC_init_cheats(void) {
+ }
+ 
+ //37528
++static s16 debug_toggle_toast = 0;
++
+ void PC_do_cheats_in_world_map(void) {
+     if (!need_check_cheats) {
+         return;
+@@ -204,7 +206,9 @@ void PC_do_cheats_in_world_map(void) {
+     // Added: debug cheat "debug" (enables debug mode)
+     else if (memcmp(text_input_buffer, cheat_code_debug, 5) == 0) {
+         is_debug_mode = !is_debug_mode;
++        debug_toggle_toast = 120;
+         printf("Debug cheats %s\n", is_debug_mode ? "on" : "off");
++        fflush(stdout);
+     }
+ }
+ 
+@@ -214,7 +218,9 @@ void PC_do_cheats(void) {
+         return;
+     }
+     need_check_cheats = false;
+-    if (!RaymanDansUneMapDuJeu || num_world == world_6_cake || JeuCracker || ray_mode == MODE_5_CASSE_BRIQUE) {
++    /* Vanilla blocks in-level cheats in Candy Chateau; co-op allows them there. */
++    if (!RaymanDansUneMapDuJeu || (num_world == world_6_cake && !coop_is_active()) || JeuCracker ||
++        ray_mode == MODE_5_CASSE_BRIQUE) {
+         return;
+     }
+ 
+@@ -262,7 +268,9 @@ void PC_do_cheats(void) {
+     // Added: debug cheat "debug" (enables debug mode)
+     else if (memcmp(text_input_buffer, cheat_code_debug, 5) == 0) {
+         is_debug_mode = !is_debug_mode;
++        debug_toggle_toast = 120;
+         printf("Debug cheats %s\n", is_debug_mode ? "on" : "off");
++        fflush(stdout);
+     }
+ 
+ }
+@@ -270,6 +278,11 @@ void PC_do_cheats(void) {
+ 
+ //(newly added)
+ void rayverse_do_debug_cheats(void) {
++    /* Visible confirmation for the "debug" cheat, which otherwise changes nothing on screen */
++    if (debug_toggle_toast > 0) {
++        --debug_toggle_toast;
++        display_text(is_debug_mode ? "debug on" : "debug off", 120, 40, 1, 0);
++    }
+     if (is_debug_mode) {
+         // debug cheat: full hit points
+         if (TOUCHE(SC_CONTROL) && TOUCHE(SC_H)) {
+@@ -307,11 +320,14 @@ void rayverse_do_debug_cheats(void) {
+                 display_text(debug_text, 20, 50 + line * 15, 2, color); ++line;
+             }
+         }
+-        // DEBUG: skip level
+-        if (TOUCHE(SC_CONTROL) && TOUCHE(SC_S)) {
++        // DEBUG: skip level (Host / Solo only)
++        if (!coop_is_client() && TOUCHE(SC_CONTROL) && TOUCHE(SC_S)) {
+             RESET_TOUCHE(SC_S);
+             DO_FADE_OUT();
+             ChangeLevel();
++            if (coop_is_host() && new_world) {
++                coop_host_return_to_map();
++            }
+         }
+         // DEBUG: reset all bosses
+         if (TOUCHE(SC_CONTROL) && TOUCHE(SC_R)) {
+@@ -358,8 +374,8 @@ void rayverse_do_debug_cheats(void) {
+             RESET_TOUCHE(SC_L);
+             debug_show_obj_links = !debug_show_obj_links;
+         }
+-        // DEBUG: enable quick exit from level to world map
+-        if (TOUCHE(SC_CONTROL) && TOUCHE(SC_Q)) {
++        // DEBUG: enable quick exit from level to world map (Host / Solo only)
++        if (!coop_is_client() && TOUCHE(SC_CONTROL) && TOUCHE(SC_Q)) {
+             GoMenu = 255;
+         }
+     }
+diff --git a/src/collision.c b/src/collision.c
+index 9420595..6546088 100644
+--- a/src/collision.c
++++ b/src/collision.c
+@@ -1065,6 +1065,9 @@ void DO_POING_COLLISION(void) {
+             if (obj->display_prio != 0 && obj->hit_points != 0 && (get_eta(obj)->flags & 8)) {
+                 s16 sprite = CHECK_BOX_COLLISION(TYPE_POING, x, y, w, h, obj);
+                 if (sprite != -1) {
++                    if (coop_client_handle_poing_hit(obj->id, sprite)) {
++                        break;
++                    }
+                     s8 old_hp = obj->hit_points;
+                     ObjectsFonctions[obj->type].poing_collision(obj, sprite);
+                     do_boum();
+@@ -1158,6 +1161,11 @@ bool COLL_RAY_PIC(void) {
+ void COLL_RAY_BLK_MORTEL(void) {
+     if ((ray.y + ray.offset_by) < (mp.height * 16)) {
+         s16 btyp = mp.map[ray.ray_dist].tile_type;
++        if (coop_is_active() && (btyp == BTYP_SPIKES || ray.btypes[3] == BTYP_SPIKES || btyp == BTYP_CLIFF)) {
++            if (coop_bubble_try_enter(true)) {
++                return;
++            }
++        }
+         if (btyp == BTYP_SPIKES) {
+             set_main_and_sub_etat(&ray, 3, 32);
+             if (dead_time != 1) {
+@@ -1599,6 +1607,9 @@ void SHOW_COLLISIONS_ZONES(void) {
+ 
+ //2EAE8
+ void DO_COLLISIONS(void) {
++    if (coop_bubble_is_local_bubbled()) {
++        return;
++    }
+     for (s32 i = 0; i < actobj.num_active_objects; ++i) {
+         if (new_world || new_level || fin_boss || boss_mort) {
+             break;
+@@ -1610,6 +1621,11 @@ void DO_COLLISIONS(void) {
+             BREAKPOINT;
+         }
+ 
++        /* Co-op: an Anti-Rayman that is not visible yet (display_prio 0, still waiting for the
++           ray stack to fill at its spawn spot) must not hurt its player */
++        if (obj->type == TYPE_204_BLACK_RAY && obj->display_prio == 0 && coop_is_active()) {
++            continue;
++        }
+         if (get_eta(obj)->flags & 0x20)  {
+             if (flags[obj->type] & flags2_0x10_do_not_check_ray_collision) {
+                 if (!(ray.main_etat == 3 && ray.sub_etat == 32)) {
+@@ -1620,7 +1636,9 @@ void DO_COLLISIONS(void) {
+                         collision = CHECK_BOX_COLLISION(TYPE_23_RAYMAN, ray_zdc_x, ray_zdc_y, ray_zdc_w, ray_zdc_h, obj);
+                     }
+                     if (collision != -1) {
+-                        ObjectsFonctions[obj->type].rayman_collision(obj);
++                        if (!coop_client_handle_ray_collision(obj->id, obj->type)) {
++                            ObjectsFonctions[obj->type].rayman_collision(obj);
++                        }
+                     }
+                 }
+             } else if (ray.config == 0 && ray.iframes_timer == -1) {
+@@ -1634,11 +1652,13 @@ void DO_COLLISIONS(void) {
+                         collision = CHECK_BOX_COLLISION(TYPE_23_RAYMAN, ray_zdc_x, ray_zdc_y, ray_zdc_w, ray_zdc_h, obj);
+                     }
+                     if (collision != -1) {
+-                        ObjectsFonctions[obj->type].rayman_collision(obj);
+-                        if ((flags[obj->type] & flags0_8_hurts_rayman) && ray.iframes_timer == -1 &&
+-                                !(ray.main_etat == 3 && ray.sub_etat  == 32)
+-                        ) {
+-                            RAY_HIT(1, obj);
++                        if (!coop_client_handle_ray_collision(obj->id, obj->type)) {
++                            ObjectsFonctions[obj->type].rayman_collision(obj);
++                            if ((flags[obj->type] & flags0_8_hurts_rayman) && ray.iframes_timer == -1 &&
++                                    !(ray.main_etat == 3 && ray.sub_etat  == 32)
++                            ) {
++                                RAY_HIT(1, obj);
++                            }
+                         }
+                     }
+                 }
+@@ -1745,7 +1765,8 @@ void DO_OBJ_COLLISIONS(obj_t* obj, s16 offs) {
+                                 GET_SPRITE_POS(cur_obj, cur_obj->follow_sprite, &cur_x, &cur_y, &cur_w, &cur_h) &&
+                                 obj->type == TYPE_POI2 &&
+                                 inter_box(cur_x, cur_y, cur_w, cur_h, in_x, in_y, in_w, in_h) &&
+-                                !(cur_obj->main_etat == 2 && cur_obj->sub_etat == 6)
++                                !(cur_obj->main_etat == 2 && cur_obj->sub_etat == 6) &&
++                                coop_buoy_push_allowed(obj) /* per-player buoys */
+                                 )
+                         {
+                             /* sgn() on android */
+@@ -2636,6 +2657,21 @@ void doHerseCommand(obj_t* obj) {
+     }
+ }
+ 
++/* Co-op deaths end in a bubble, not a level restart, so Mr Dark never respawns the
++   Anti-Rayman: vanish and restart this player's chase from the revive spot instead */
++static void coop_restart_black_ray_chase(obj_t* br_obj) {
++    if (br_obj->display_prio != 0) {
++        DO_NOVA(br_obj);
++    }
++    br_obj->display_prio = 0;
++    br_obj->speed_x = 0;
++    br_obj->speed_y = 0;
++    ray_stack_is_full = false;
++    ray_pos_in_stack = 0;
++    black_pos_in_stack = 0;
++    level.objects[black_fist_obj_id].flags.alive = 0;
++}
++
+ //30908
+ void doBlackRaymanCommand(obj_t* br_obj) {
+     obj_t *fist_obj;
+@@ -2652,6 +2688,13 @@ void doBlackRaymanCommand(obj_t* br_obj) {
+         return;
+     }
+ 
++    if (coop_is_active() &&
++        ((ray_mode == MODE_3_MORT_DE_RAYMAN && !(ray.main_etat == 2 && ray.sub_etat == 31)) ||
++         coop_bubble_is_local_bubbled())) {
++        coop_restart_black_ray_chase(br_obj);
++        return;
++    }
++
+     if (
+         (ray.main_etat == 3 && ray.sub_etat == 23) ||
+         (ray_mode == MODE_3_MORT_DE_RAYMAN && !(ray.main_etat == 2 && ray.sub_etat == 31))
+@@ -2676,6 +2719,10 @@ void doBlackRaymanCommand(obj_t* br_obj) {
+ 
+     if (ray_stack_is_full) {
+         if (black_pos_in_stack == ray_pos_in_stack - 1) {
++            if (coop_is_active()) {
++                coop_restart_black_ray_chase(br_obj);
++                return;
++            }
+             fist_obj = &level.objects[black_fist_obj_id];
+             br_obj->flags.alive = 0;
+             fist_obj->flags.alive = 0;
+@@ -2787,7 +2834,11 @@ void DO_POELLE_COMMAND(obj_t* po_obj) {
+         po_y = (po_y + po_obj->offset_hy) - (po_obj->y + po_obj->offset_by);
+         po_obj->x = (ray.offset_bx + ray.x) - po_obj->offset_bx;
+         po_obj->y = (ray.offset_by + ray.y) - po_obj->offset_by - po_y;
+-        if ((ray.main_etat == 3 && ((sub_etat = ray.sub_etat, sub_etat == 23) || sub_etat == 22)) || !RAY_DEAD()) {
++        /* Co-op: drowning (3/22) ends in a bubble, so keep the pan under Rayman exactly like a
++           fall into the void instead of dropping it to slide away. */
++        if ((ray.main_etat == 3 && ((sub_etat = ray.sub_etat, sub_etat == 23) ||
++                                    (sub_etat == 22 && !coop_bubble_will_catch_death()))) ||
++            !RAY_DEAD()) {
+             RayEvts = SauveRayEvts;
+             ray_on_poelle = false;
+         }
+diff --git a/src/dark.c b/src/dark.c
+index 947bfd7..8d57c3e 100644
+--- a/src/dark.c
++++ b/src/dark.c
+@@ -370,7 +370,15 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
+         }
+         else if (ds_obj->sub_etat == 4) {
+             br_obj = &level.objects[black_ray_obj_id];
+-            if (ds_obj->iframes_timer == 1) {
++            if (ds_obj->iframes_timer == 1 && coop_is_active()) {
++                /* Co-op: the spell only arms the Anti-Rayman; each player spawns their own once
++                   they enter Mr Dark's zone themselves (coop_black_ray_trigger_tick) */
++                ds_obj->iframes_timer = 0;
++                if (!br_obj->flags.alive) {
++                    br_obj->init_x = ray.x;
++                    br_obj->init_y = ray.y;
++                }
++            } else if (ds_obj->iframes_timer == 1) {
+                 ds_obj->iframes_timer = 0;
+                 br_obj->hit_points = 0xFE;
+                 br_obj->flags.flip_x = 0;
+@@ -406,6 +414,13 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
+         }
+ 
+         dist = Abs(diff_x) + Abs(diff_y);
++        if (coop_is_host() && ds_obj->sub_etat <= 3 && dist < 24) {
++            /* Co-op: the curse homes onto the nearest player (target pushed into ray). Consume it
++               once it reaches a Guest too, or it hovers on them forever; the curse itself is
++               applied per player by coop_dark_curse_tick */
++            ds_obj->hit_points = 0;
++            return;
++        }
+         if (dist > 0) {
+             diff_x = ashl16(diff_x, 4) / dist;
+             diff_y = ashl16(diff_y, 4) / dist;
+@@ -425,28 +440,41 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
+     }
+ }
+ 
++/* Curse effect of a Mr Dark spell, split out of DO_DARK_SORT_COLLISION so co-op can curse each
++   Guest's own Rayman too (coop_dark_curse_tick) */
++void DARK_SORT_CURSE_RAY(s16 sub_etat) {
++    switch (sub_etat) {
++        case 0:
++            RayEvts.force_run = 1;
++            break;
++        case 1:
++            DO_NOVA(&ray);
++            RayEvts.reverse = 0;
++            RAY_REVERSE_COMMANDS();
++            break;
++        case 2:
++            DO_NOVA(&ray);
++            RAY_DEMIRAY();
++            break;
++        case 3:
++            DO_NOVA(&ray);
++            RayEvts.poing = false;
++            break;
++    }
++}
++
+ //33980
+ void DO_DARK_SORT_COLLISION(obj_t* obj) {
+     // NOTE(Falcury): the PS1 and PC versions seem functionally identical.
++    /* Co-op: only the Host consumes a curse; a Guest touching the Host-driven head must not
++       hide it locally, or its landing spot is recorded twice and the curse hits again */
++    if (coop_is_client()) {
++        return;
++    }
+     if (obj->hit_points != 0 && !(obj->main_etat == 0 && obj->sub_etat == 4)) {
+         obj->hit_points = 0;
+-        switch (obj->sub_etat) {
+-            case 0:
+-                RayEvts.force_run = 1;
+-                break;
+-            case 1:
+-                DO_NOVA(&ray);
+-                RayEvts.reverse = 0;
+-                RAY_REVERSE_COMMANDS();
+-                break;
+-            case 2:
+-                DO_NOVA(&ray);
+-                RAY_DEMIRAY();
+-                break;
+-            case 3:
+-                DO_NOVA(&ray);
+-                RayEvts.poing = false;
+-                break;
++        if (!coop_is_active()) {
++            DARK_SORT_CURSE_RAY(obj->sub_etat);
+         }
+     }
+ }
+@@ -516,8 +544,12 @@ void DoAnnuleDarkSortRaymanCollision(obj_t* obj) {
+     // NOTE(Falcury): PS1 implementation is located in DO_COLLISIONS(). Seems to be functionally identical.
+     if (RayEvts.tiny || RayEvts.force_run != 0 || RayEvts.reverse != 0) {
+         DO_NOVA(&ray);
+-        if (RayEvts.force_run != 0)
++        if (RayEvts.force_run != 0) {
+             RayEvts.force_run = 3;
++            if (coop_is_active()) {
++                coop_dark_curse_cancelled();
++            }
++        }
+         if (RayEvts.reverse != 0)
+             RAY_REVERSE_COMMANDS();
+         if (RayEvts.tiny)
+@@ -660,7 +692,8 @@ void goto_phase5(obj_t* obj) {
+     init_corde(obj);
+     corde_en_haut(false);
+ 
+-    if (RayEvts.tiny) {
++    /* Co-op: coop_dark_boss_tick grows each player back once Spaxkito is gone */
++    if (RayEvts.tiny && !coop_is_active()) {
+         DO_NOVA(&ray);
+         RAY_DEMIRAY();
+     }
+diff --git a/src/display.c b/src/display.c
+index c67ac78..6c24185 100644
+--- a/src/display.c
++++ b/src/display.c
+@@ -19,6 +19,9 @@ s16 display_inter_anim(u32 a1) {
+ //34174
+ s16 continue_fonction(u32 a1) {
+     (void)a1;
++    if (coop_is_active()) {
++        coop_pump_idle();
++    }
+     CLRSCR();
+     DISPLAY_FOND_CONTINUE();
+     DISPLAY_CONTINUE_SPR();
+@@ -32,20 +35,31 @@ s16 continue_fonction(u32 a1) {
+ void DO_CONTINUE(void) {
+     if (status_bar.lives == 0 && fin_du_jeu == 1 && !fin_dark) {
+         block_free(main_mem_level);
++        level.objects = NULL;
++        level.nb_objects = 0;
+         LOAD_CONTINUE_SCREEN(main_mem_level);
+         SAVE_PALETTE(&rvb_plan3);
+         EFFACE_VIDEO();
+         start_cd_gameover();
+         INIT_FADE_IN();
+         INIT_CONTINUE();
++        coop_continue_begin();
+         SYNCHRO_LOOP(continue_fonction);
++        if (coop_is_host() && (loop_timing == -1 || (loop_timing == 255 && fin_continue))) {
++            coop_host_notify_continue_choice(false);
++        }
+         DO_FADE_OUT();
+         FIN_CONTINUE_PRG();
+         stop_cd();
+         stop_all_snd();
+         RESTORE_PALETTE();
+         block_free(main_mem_level);
+-        new_level = 1;
++        if (coop_is_active() && fin_du_jeu) {
++            coop_continue_end(true);
++        } else {
++            coop_continue_end(false);
++            new_level = 1;
++        }
+     }
+ }
+ 
+@@ -401,7 +415,13 @@ s16 WORLD_CHOICE(u32 a1) {
+         next_clock_target = refresh_wait_ticks + a1;
+     }
+ 
+-    DO_RAYMAN_IN_WLD_MAP();
++    readinput();
++    coop_character_modal_tick(true);
++    if (!coop_character_game_paused()) {
++        DO_RAYMAN_IN_WLD_MAP();
++    } else {
++        coop_on_world_map_tick();
++    }
+     DO_CHEMIN();
+ 
+     let_shadow = 0;
+@@ -420,9 +440,19 @@ s16 WORLD_CHOICE(u32 a1) {
+     draw_buffer = DrawBufferNormal;
+ 
+     DISPLAY_STAGE_NAMES();
+-    readinput();
++    coop_render_hud_overlays();
+     DoCdRap();
+-    test_Keyb_on_wldmap();
++    if (coop_character_is_options_open() && GoMenu) {
++        DO_OPTIONS_IN_GAME();
++        coop_character_options_return(true);
++        if (fin_du_jeu) {
++            PROC_EXIT = 1;
++        }
++    }
++    if (!coop_character_modal_blocks_input()) {
++        test_Keyb_on_wldmap();
++    }
++    coop_character_modal_draw(true);
+     if (PROC_EXIT) {
+         PlaySnd_old(77);
+     }
+@@ -498,6 +528,9 @@ void DO_WORLD_MAP(void) {
+     if (!get_casse_brique_active() && ALL_WORLD && !ModeDemo) {
+         num_level_choice = SELECT_LEVEL(num_level_choice);
+     }
++    if (coop_is_host() && !ModeDemo && !fin_du_jeu) {
++        coop_host_on_world_map_level_selected(num_world_choice, num_level_choice);
++    }
+     if (!ModeDemo) {
+         PlaySnd_old(69);
+         WaitNSynchro(5);
+@@ -517,6 +550,10 @@ void DISPLAY_TXT_VIGNET(void) {
+ 
+ //353C8
+ s16 display_vignet_prg(u32 a1) {
++    (void)a1;
++    if (coop_is_active()) {
++        coop_pump_idle();
++    }
+     readinput();
+     DISPLAY_FOND3();
+     DISPLAY_TXT_VIGNET();
+@@ -526,6 +563,20 @@ s16 display_vignet_prg(u32 a1) {
+         --loop_timing;
+     }
+ 
++    /* The ending's Protoon screen runs on every player's own clock */
++    if (coop_is_client() && !You_Win) {
++        uint8_t target = coop_client_vignette_page();
++        if (target >= 10u || !coop_client_is_vignette_active()) {
++            new_txt_fee = 10;
++            return 1;
++        }
++        if ((s32)target > new_txt_fee && target < 10u) {
++            new_txt_fee = (s16)target;
++            loop_timing = 5;
++        }
++        return 0;
++    }
++
+     bool unk = ((ValidButPressed() || StartButPressed()) && loop_timing <= 3) || loop_timing <= 0;
+     if (unk) {
+         if (text_to_display[new_txt_fee + 2].text[0] != '\0') {
+@@ -534,12 +585,22 @@ s16 display_vignet_prg(u32 a1) {
+         } else {
+             new_txt_fee = 10;
+         }
++        if (coop_is_host() && !You_Win) {
++            coop_host_broadcast_vignette(2u, (uint8_t)new_txt_fee);
++        }
+     }
+     return unk && new_txt_fee == 10;
+ }
+ 
+ //354A4
+ void DISPLAY_GAME_VIGNET(void) {
++    if (coop_is_client() && !coop_client_is_vignette_active()) {
++        Vignet_To_Display = 0;
++        return;
++    }
++    if (coop_is_host()) {
++        coop_host_broadcast_vignette(1u, 0u);
++    }
+     mute_snd();
+     ProchainEclair = 1;
+     numero_palette_special = 0;
+@@ -577,6 +638,9 @@ void DISPLAY_GAME_VIGNET(void) {
+     RESTORE_PLAN3();
+     sprite_clipping(xmin, xmax, ymin, ymax);
+     INIT_FADE_IN();
++    if (coop_is_host()) {
++        coop_host_broadcast_vignette(0u, 10u);
++    }
+ }
+ 
+ //355BC
+@@ -707,6 +771,7 @@ void DO_VICTOIRE(void) {
+         LOAD_VIGNET_GAME(main_mem_level);
+         DISPLAY_PROTOON_BACK();
+         DISPLAY_CREDITS();
++        coop_on_game_won_credits_done();
+     }
+ 
+     PROC_EXIT = false;
+diff --git a/src/engine.c b/src/engine.c
+index 82a2a55..2572a41 100644
+--- a/src/engine.c
++++ b/src/engine.c
+@@ -67,7 +67,7 @@ void advance_frame(void) {
+         game->draw_buffer.memory = draw_buffer;
+     }
+ 
+-    surface_blit_palettized_image(&game->draw_buffer, &game->draw_palette, NULL, app_state->active_surface, NULL);
++    coop_character_blit_frame(&game->draw_buffer, &game->draw_palette, app_state->active_surface);
+ 
+     game->draw_buffer.memory = saved_memory;
+ 
+diff --git a/src/hybrid.c b/src/hybrid.c
+index 84af3dc..ef33d13 100644
+--- a/src/hybrid.c
++++ b/src/hybrid.c
+@@ -58,7 +58,8 @@ void allocateMOSKITOMAMA(void) {
+ //3F2A0
+ void allocateMOSKITOSAXO(void) {
+     obj_t* obj = &level.objects[moskitosaxo_obj_id];
+-    if (!RayEvts.tiny) {
++    /* Co-op: may run with a teammate pushed into ray; coop_dark_boss_tick shrinks each player */
++    if (!RayEvts.tiny && !coop_is_active()) {
+         DO_NOVA(&ray);
+         RAY_DEMIRAY();
+     }
+diff --git a/src/input.c b/src/input.c
+index 9453f59..506b140 100644
+--- a/src/input.c
++++ b/src/input.c
+@@ -78,6 +78,17 @@ void POINTEUR_BOUTONS_OPTIONS_BIS(void) {
+     }
+ }
+ 
++void coop_input_bind_semantic_controls(void) {
++    options_jeu.jump = 0;
++    options_jeu.fist = 1;
++    options_jeu.action = 2;
++    POINTEUR_BOUTONS_OPTIONS_BIS();
++}
++
++static bool coop_use_gameplay_input(void) {
++    return RaymanDansUneMapDuJeu && !dans_la_map_monde && !OptionGame;
++}
++
+ //41CA8
+ u8 TestKeyWeapon(void) {
+    // return key_fist; // this seems to be a bug in the original game
+@@ -101,6 +112,11 @@ u8 TestKeyAction(void) {
+ 
+ //41CE4
+ s32 leftjoy(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input()) return 0;
++        if (record.is_playing) return joy_rec_left;
++        return (coop_input_read_local() & COOP_ACTION_LEFT) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (Main_Control == 2) {
+         print_once("Not implemented: leftjoy"); //stub?
+@@ -116,6 +132,11 @@ s32 leftjoy(void) {
+ 
+ //41D54
+ s32 rightjoy(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input()) return 0;
++        if (record.is_playing) return joy_rec_right;
++        return (coop_input_read_local() & COOP_ACTION_RIGHT) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (Main_Control == 2) {
+         print_once("Not implemented: rightjoy"); //stub?
+@@ -131,6 +152,11 @@ s32 rightjoy(void) {
+ 
+ //41DC4
+ s32 downjoy(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input()) return 0;
++        if (record.is_playing) return joy_rec_down;
++        return (coop_input_read_local() & COOP_ACTION_DOWN) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (Main_Control == 2) {
+         print_once("Not implemented: downjoy"); //stub?
+@@ -146,6 +172,11 @@ s32 downjoy(void) {
+ 
+ //41E34
+ s32 upjoy(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input()) return 0;
++        if (record.is_playing) return joy_rec_up;
++        return (coop_input_read_local() & COOP_ACTION_UP) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (Main_Control == 2) {
+         print_once("Not implemented: upjoy"); //stub?
+@@ -161,6 +192,10 @@ s32 upjoy(void) {
+ 
+ //41EA4
+ s32 but0pressed(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input() || nb_fade != 0) return 0;
++        return (coop_input_read_local() & COOP_ACTION_JUMP) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (nb_fade == 0) {
+         if (Main_Control && notbut[0] != 1) {
+@@ -177,6 +212,10 @@ s32 but0pressed(void) {
+ 
+ //41F30
+ s32 but1pressed(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input() || nb_fade != 0) return 0;
++        return (coop_input_read_local() & COOP_ACTION_FIST) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (nb_fade == 0) {
+         if (Main_Control && notbut[1] != 1) {
+@@ -193,6 +232,10 @@ s32 but1pressed(void) {
+ 
+ //41FBC
+ s32 but2pressed(void) {
++    if (coop_use_gameplay_input()) {
++        if (coop_character_modal_blocks_input() || nb_fade != 0) return 0;
++        return (coop_input_read_local() & COOP_ACTION_ACTION) ? 1 : 0;
++    }
+     s32 result = 0;
+     if (nb_fade == 0) {
+         if (Main_Control && notbut[2] != 1) {
+diff --git a/src/jumelle.c b/src/jumelle.c
+index e5385cc..878aacf 100644
+--- a/src/jumelle.c
++++ b/src/jumelle.c
+@@ -565,6 +565,10 @@ void DisplayJumellesFondNormal(void) {
+ 
+ //43E3C
+ void DoScrollInWorldMap(s16 h_speed, s16 v_speed) {
++    if (coop_world_map_client_mirrors_jumelle()) {
++        CalcObjPosInWorldMap(&ray);
++        return;
++    }
+     bool need_scroll_xmap = true;
+     bool need_scroll_ymap = true;
+     s32 delta_pos_x = 0;
+diff --git a/src/linux_main.c b/src/linux_main.c
+index 074917e..16e0833 100644
+--- a/src/linux_main.c
++++ b/src/linux_main.c
+@@ -84,6 +84,18 @@ bool process_input(SDL_Window* window) {
+             global_app_state.running = false;
+         } else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE && event.window.windowID == SDL_GetWindowID(window)) {
+             global_app_state.running = false;
++        } else if (coop_lobby_input(&event)) {
++            continue;
++        } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
++            int width, height;
++            SDL_GetWindowSize(window, &width, &height);
++            if (width > 0 && height > 0) {
++                int x = event.button.x * SCREEN_WIDTH / width;
++                int y = event.button.y * SCREEN_HEIGHT / height;
++                if (!coop_character_menu_click(x, y)) {
++                    (void)coop_options_click(x, y);
++                }
++            }
+         } else if (event.type == SDL_KEYDOWN) {
+             if (event.key.keysym.scancode != SDL_SCANCODE_PAUSE || !event.key.repeat) {
+                 linux_process_keyboard_event(event.key.keysym.scancode, true);
+@@ -125,7 +137,7 @@ int main(int argc, char** argv) {
+ //    if (window_start_maximized) {
+ //        window_flags |= SDL_WINDOW_MAXIMIZED;
+ //    }
+-    SDL_Window* window = SDL_CreateWindow("Rayverse", 
++    SDL_Window* window = SDL_CreateWindow("Rayman 1 Co-op",
+                                           SDL_WINDOWPOS_CENTERED, 
+                                           SDL_WINDOWPOS_CENTERED,
+                                           desired_window_width, 
+@@ -193,14 +205,19 @@ int main(int argc, char** argv) {
+     app_state->flip_clock = get_clock();
+ 
+     global_app_state.running = true;
+-    return main_Ray(argc, argv); // run the game!
++    coop_parse_args(argc, argv);
++    int res = main_Ray(argc, argv); // run the game!
++    coop_stop();
++    return res;
+ }
+ 
+ void linux_prepare_frame(app_state_t* app_state) {
+     process_input(app_state->sdl.window);
++    coop_pump_idle();
++    coop_lobby_network_frame();
+ 
+     glDrawBuffer(GL_BACK);
+-    glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
++    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+ 
+ //    win32_get_window_dimension(app_state->win32.window, &app_state->client_width, &app_state->client_height);
+diff --git a/src/menu.c b/src/menu.c
+index fcfbfa9..082b021 100644
+--- a/src/menu.c
++++ b/src/menu.c
+@@ -272,8 +272,17 @@ void init_key2txt(void) {
+     set_special_key_descriptions(key_descriptions);
+ }
+ 
++#include "coop_lobby.c"
++
+ //49998
+ void DO_NEW_MENUS(void) {
++    /* Only the lobby-started session ends here: DO_NEW_MENUS() also runs at boot, so a
++       --coop-host/--coop-client session must survive it. Leaving goes through the explicit
++       leave-session / quit paths. */
++    if (coop_menu_enabled()) {
++        coop_menu_close();
++    }
++    coop_character_modal_reset();
+     dans_la_map_monde = 0;
+     SetCompteurTrameAudio();
+     current_pal_id = 0;
+@@ -301,13 +310,28 @@ void DO_NEW_MENUS(void) {
+             case 0: {
+                 // Main menu screen
+                 pINIT_SCREEN = INIT_GENERAL_CHOICE;
++                if (coop_menu_enabled()) {
++                    pINIT_SCREEN = lobby_init;
++                }
+                 pLOAD_SCREEN = LOAD_GENERAL_SCREEN;
+                 INIT_FADE_IN();
+                 DO_MENU();
+             } break;
+             case 3: {
+                 // Save selection screen
++                if (coop_is_client()) {
++                    positiony = 1;
++                    fichier_selectionne = 1;
++                    INIT_NEW_GAME();
++                    fin_du_jeu = 0;
++                    NewMenusArgs = 1;
++                    new_world = 1;
++                    break;
++                }
+                 DO_SAVE_CHOICE();
++                if (MENU_RETURN && coop_menu_enabled()) {
++                    coop_menu_close();
++                }
+                 if (!MENU_RETURN) {
+                     fin_du_jeu = 0;
+                     NewMenusArgs = 1;
+@@ -363,9 +387,16 @@ void DO_OPTIONS_IN_GAME(void) {
+ 
+     if (is_debug_mode && GoMenu == 255) {
+         //NOTE: debug cheat for quickly quitting out of a level (will return to the world map)
++        GoMenu = 0;
++        if (coop_is_client()) {
++            return;
++        }
++        if (coop_is_host()) {
++            coop_host_return_to_map();
++            return;
++        }
+         new_world = 1;
+         new_level = 1;
+-        GoMenu = 0;
+         return;
+     }
+ 
+@@ -622,6 +653,8 @@ void END_GENERAL_SCREEN(void) {
+     }
+ }
+ 
++#include "coop_controls_menu.c"
++
+ //4A44C
+ void INIT_OPTIONS_CHOICE(void) {
+     /*if (WindowsLance == 0) {
+@@ -646,15 +679,7 @@ void INIT_OPTIONS_CHOICE(void) {
+         menu_half_width = 75;
+     }
+     basex = 160 - menu_half_width;
+-    if (OptionGame) {
+-        position = 6;
+-        option_exit = 6;
+-        nbre_options = 6;
+-    } else {
+-        position = 5;
+-        option_exit = 5;
+-        nbre_options = 5;
+-    }
++    position = option_exit = nbre_options = OptionGame ? OPTIONS_QUIT_ROW + 1 : OPTIONS_QUIT_ROW;
+     first_option = 0;
+     general_init_screen(20, 60, 5);
+     if (restore_saved_options) {
+@@ -667,6 +692,12 @@ void INIT_OPTIONS_CHOICE(void) {
+     }
+     ExitMenu = 0;
+     sortie_options = 0;
++    controls_menu_open = false;
++    options_clicked_row = -1;
++    options_mouse_active = true;
++#ifndef _WIN32
++    SDL_ShowCursor(SDL_ENABLE);
++#endif
+ }
+ 
+ //4A628
+@@ -687,34 +718,31 @@ void INIT_AFFICHE_ECRAN_OPTIONS(void) {
+         to_display->field_D5 = 0;
+         to_display->is_fond = 1;
+         if (i == option_exit) {
+-            strcpy(to_display->text, language_txt[232]); // /exit/
++            strcpy(to_display->text, "/back/");
+             to_display->xpos = (SCREEN_WIDTH / 2);
+             to_display->ypos = debut_sortie;
+             to_display->color = v28[6];
+         } else {
+             to_display->color = v28[i];
+-            strcpy(to_display->text, language_txt[190 + i]); // { "music", "sound", "/setup keys/", "/graphics details/", "/quit game/" }
+             switch(i) {
+                 case 0: {
++                    strcpy(to_display->text, language_txt[190]);
+                     // Text "music" offsetted to the left with "on off" to the right
+                     s32 text_width = calc_largmax_text(to_display->text, -1, 8, 1, 2) + 16 +
+                                      calc_largmax_text(v39, -1, 8, 1, 2) + calc_largmax_text(v32, -1, 8, 1, 2);
+                     to_display->xpos = (SCREEN_WIDTH / 2) - (text_width >> 1);
+                 } break;
+                 case 1: {
++                    strcpy(to_display->text, language_txt[191]);
+                     // Text "sound" offsetted to the left
+                     s32 text_width = calc_largmax_text(to_display->text, -1, 8, 1, 2) + 16 +
+                              20 * calc_largmax_text("|", -1, 8, 1, 2);
+                     to_display->xpos = (SCREEN_WIDTH / 2) - (text_width >> 1);
+                 } break;
+-                case 2:
+-                case 3:
+-                case 4:
+-                case 5:
+-                    // Text centered
+-                    to_display->xpos = (SCREEN_WIDTH / 2);
+-                    break;
+                 default:
++                    to_display->xpos = SCREEN_WIDTH / 2;
++                    strcpy(to_display->text, i == OPTIONS_CONTROLS_ROW ? "/controls/" :
++                           i == OPTIONS_DISPLAY_ROW ? options_display_label() : language_txt[195]);
+                     break;
+             }
+             to_display->ypos = i * (ecart_options + 15) + debut_options;
+@@ -782,19 +810,29 @@ void INIT_AFFICHE_ECRAN_OPTIONS(void) {
+ //4AB34
+ void AFFICHE_ECRAN_OPTIONS(void) {
+     DISPLAY_FOND_MENU();
++    if (controls_menu_open) {
++        controls_draw();
++        return;
++    }
+     if (OptionGame) {
+         CadreTrans(menu_rect_x, menu_rect_y, menu_rect_w, menu_rect_h);
+     }
+     display_text(language_txt[181], SCREEN_WIDTH / 2, debut_titre, 1, 1); // /options/
+     for (s32 option_index = first_option; option_index <= first_option + nbre_options; ++option_index) {
++        if (option_index == OPTIONS_DISPLAY_ROW) {
++            display_item_t* item = menu_to_display + option_index;
++            const char* label = options_display_label();
++            if (strcmp(item->text, label) != 0) {
++                strcpy(item->text, label);
++                INIT_TXT_BOX(item);
++            }
++        }
+         s16 x = menu_to_display[option_index].xpos;
+         s16 y = menu_to_display[option_index].ypos;
+         if (option_index == position) {
+             display_box_text_plasma(menu_to_display + option_index, 1);
+-        } else if (option_index == option_exit) {
+-            display_text(language_txt[232], x, y, 2, menu_to_display[option_index].color); // /exit/
+         } else {
+-            display_text(language_txt[190 + option_index], x, y, 2, menu_to_display[option_index].color); // { "music", "sound", "/setup keys/", "/graphics details/", "/quit game/" }
++            display_text(menu_to_display[option_index].text, x, y, 2, menu_to_display[option_index].color);
+         }
+ 
+         // NOTE: some parts of the code below don't seem to make sense in the disassembly.
+@@ -829,8 +867,9 @@ void AFFICHE_ECRAN_OPTIONS(void) {
+                 display_text(other_text, v8, y, 2, 5);
+             }
+         } else if (option_index == 1) {
+-            s32 draw_x = x + calc_largmax_text(menu_to_display[1].text, -1, 8, 1, 2u) + 16;
+-            DrawBlackBorderBox(draw_x, y - 14, 15, 20 * ecart_barre + 1, 1);
++            s16 draw_x = options_sound_bar_x();
++            options_volume_button(draw_x - 9, y - 7, false);
++            DrawBlackBorderBox(draw_x, y - 14, 15, max_sound * ecart_barre + 1, 1);
+             for (s32 i = 0; i < options.sound_volume; ++i) {
+                 u8 color;
+                 if (i >= (2 * max_sound) / 3) {
+@@ -842,17 +881,32 @@ void AFFICHE_ECRAN_OPTIONS(void) {
+                 }
+                 display_text("|", draw_x + ecart_barre * i, y, 2, color);
+             }
++            options_volume_button(draw_x + max_sound * ecart_barre + 10, y - 7, true);
+         }
+     }
+ }
+ 
+ //4AF28
+ void DO_COMMANDE_OPTIONS(void) {
++    if (controls_menu_open) {
++        controls_command();
++        return;
++    }
+     TestCompteur();
++    const bool clicked = options_clicked_row >= 0;
++    if (clicked) {
++        position = options_clicked_row;
++        options_clicked_row = -1;
++        if (position == option_exit) {
++            sortie_options = 1;
++            PlaySnd_old(69);
++            return;
++        }
++    }
+     if (SelectButPressed()) {
+         MENU_RETURN = 1;
+     }
+-    if (upjoy() && !rightjoy() && !leftjoy() &&
++    if (!clicked && upjoy() && !rightjoy() && !leftjoy() &&
+             (button_released || (delai_repetition < compteur && (compteur % repetition) == 0))
+     ) {
+         PlaySnd_old(68);
+@@ -862,7 +916,7 @@ void DO_COMMANDE_OPTIONS(void) {
+             --position;
+         }
+     }
+-    if (downjoy() && !rightjoy() && !leftjoy() &&
++    if (!clicked && downjoy() && !rightjoy() && !leftjoy() &&
+         (button_released || (delai_repetition < compteur && (compteur % repetition) == 0))
+     ) {
+         PlaySnd_old(68);
+@@ -872,7 +926,10 @@ void DO_COMMANDE_OPTIONS(void) {
+             ++position;
+         }
+     }
+-    if (position == 0 && button_released && (ValidButPressed() || rightjoy() || leftjoy())) {
++    const bool accept = clicked || (button_released && ValidButPressed());
++    if (position == OPTIONS_MUSIC_ROW &&
++        (accept || (button_released && (rightjoy() || leftjoy()))) &&
++        (!clicked || options_clicked_music < 0 || (options.music_enabled != 0) != (options_clicked_music != 0))) {
+         options.music_enabled = !options.music_enabled;
+         if (options.music_enabled) {
+             SetCompteurTrameAudio();
+@@ -886,57 +943,39 @@ void DO_COMMANDE_OPTIONS(void) {
+                 MusicCdActive = 0;
+             }
+         }
+-    } else if (position == 1 && rightjoy()) {
+-        if (options.sound_volume < max_sound) {
+-            if (button_released || (delai_repetition < compteur && (compteur % repetition) == 0)) {
+-                PlaySnd_old(68);
+-                ++options.sound_volume;
+-                raj_env_sound(options.sound_volume);
+-            }
+-        }
+-    } else if (position == 1 && leftjoy()) {
+-        if (options.sound_volume > 0) {
+-            if (button_released || (delai_repetition < compteur && (compteur % repetition) == 0)) {
+-                PlaySnd_old(68);
+-                --options.sound_volume;
+-                raj_env_sound(options.sound_volume);
+-            }
+-        }
+-    } else if (position == 3 && ValidButPressed()) {
+-        if (JoystickPresent()) {
+-            saved_options_music_enabled = options.music_enabled;
+-            saved_options_sound_volume = options.sound_volume;
+-            restore_saved_options = 1;
+-            menuEtape = 8; // go to setup pad
+-            sortie_options = 1;
+-        } else {
+-            display_box_msg(&msg_to_display[0]); // no joystick connected
+-        }
+-    } else if (position == 2 && ValidButPressed()) {
+-        saved_options_music_enabled = options.music_enabled;
+-        saved_options_sound_volume = options.sound_volume;
+-        menuEtape = 7; // go to setup keys
+-        sortie_options = 1;
+-        restore_saved_options = 1;
+-    } else if (position == 4 && ValidButPressed()) {
+-        saved_options_music_enabled = options.music_enabled;
+-        saved_options_sound_volume = options.sound_volume;
+-        menuEtape = 9; // go to graphics details
+-        restore_saved_options = 1;
+-        sortie_options = 1;
+-    } else if (position == 5 && ValidButPressed() && button_released && OptionGame) {
++    } else if (position == OPTIONS_SOUND_ROW &&
++               (clicked || button_released || (delai_repetition < compteur && (compteur % repetition) == 0))) {
++        const int step = clicked ? options_clicked_sound : (rightjoy() - leftjoy());
++        const int volume = options.sound_volume + step;
++        if (step && volume >= 0 && volume <= max_sound) {
++            options.sound_volume = (u8)volume;
++            PlaySnd_old(68);
++            raj_env_sound(options.sound_volume);
++        }
++    } else if (position == OPTIONS_CONTROLS_ROW && accept) {
++        controls_menu_open = true;
++    } else if (position == OPTIONS_DISPLAY_ROW && accept) {
++        options_toggle_display();
++    } else if (position == OPTIONS_QUIT_ROW && position != option_exit && accept) {
++        options_clicked_yes_no = -1;
+         if (confirmation_msg(0)) {
++            if (coop_is_active()) {
++                coop_menu_close();
++            }
+             ExitMenu = 1;
+             fin_du_jeu = 1;
+             new_world = 1;
+         }
+-
+     }
+     TestButtonReleased();
+ }
+ 
+ //4B334
+ void END_OPTIONS_SCREEN(void) {
++    options_mouse_active = false;
++#ifndef _WIN32
++    SDL_ShowCursor(SDL_DISABLE);
++#endif
+     if ((position == option_exit && MENU_RETURN != 1) || fin_du_jeu) {
+         options_jeu.music_enabled = options.music_enabled;
+         options_jeu.sound_volume = options.sound_volume;
+@@ -1939,6 +1978,12 @@ void AfficheYesNo(void) {
+ 
+ //4FAC4
+ void DO_YESNOBIS(void) {
++    if (options_clicked_yes_no >= 0) {
++        pos_YN = (u8)options_clicked_yes_no;
++        options_clicked_yes_no = -1;
++        yesno_finished = 1;
++        return;
++    }
+     TestCompteur();
+     if ((leftjoy() || rightjoy()) && !(downjoy() || upjoy())) {
+         if (button_released || (compteur > delai_repetition && (compteur % repetition == 0))) {
+diff --git a/src/moteur.c b/src/moteur.c
+index e59db11..8cf145f 100644
+--- a/src/moteur.c
++++ b/src/moteur.c
+@@ -361,8 +361,8 @@ void SET_ACTIVE_FLAG(s16 screen_x, s16 screen_y, obj_t* obj) {
+                 }
+             } else {
+                 obj->is_active = was_active;
+-                if ((flags[ot] & flags0_1_always) || (flags[ot] & flags3_0x40_no_link)) {
+-                    make_active2(obj, !obj->is_active && (flags[ot] & flags1_1_keep_linked_objects_active));
++                if ((flags[ot] & flags0_1_always) || (flags[ot] & flags3_0x40_no_link) || coop_is_client()) {
++                    make_active2(obj, !coop_is_client() && !obj->is_active && (flags[ot] & flags1_1_keep_linked_objects_active));
+                 } else {
+                     s16 id = obj->id;
+                     do {
+@@ -380,7 +380,7 @@ void SET_ACTIVE_FLAG(s16 screen_x, s16 screen_y, obj_t* obj) {
+                 } else if (obj->active_flag == 2) {
+                     obj->active_flag = 1;
+                 } else if (obj->active_flag == 0 || obj->active_flag == 4) {
+-                    if (flags[ot] & flags0_1_always) {
++                    if ((flags[ot] & flags0_1_always) || coop_is_client()) {
+                         REINIT_OBJECT(obj);
+                     } else {
+                         obj->active_flag = 4;
+@@ -941,7 +941,7 @@ void DO_FRUIT_REBOND(obj_t* obj, s16 pesanteur, s16 a3) {
+             if (obj_type == TYPE_FALLING_OBJ || obj_type == TYPE_FALLING_OBJ2 || obj_type == TYPE_FALLING_OBJ3 ||
+                 obj_type == TYPE_FALLING_YING || obj_type == TYPE_FALLING_YING_OUYE
+             ) {
+-                if (ray.follow_id == obj->id) {
++                if (coop_any_player_following(obj->id)) {
+                     obj->speed_y = RayEvts.tiny ? -4 : -3;
+                 }
+                 else
+@@ -1481,6 +1481,10 @@ void MOVE_OBJECT(obj_t* obj) {
+ 
+ //58270
+ void DO_RAY_IN_ZONE(obj_t* obj) {
++    if (coop_is_host()) {
++        coop_host_do_ray_in_zone_all_players(obj);
++        return;
++    }
+     if (OBJ_IN_ZONE(obj)) {
+         ObjectsFonctions[obj->type].rayman_in_zone(obj);
+     }
+@@ -1493,20 +1497,24 @@ void DoRaymanInZDDDefault(obj_t* obj) {
+ 
+ //582A0
+ void DO_ONE_OBJECT(obj_t* obj) {
++    uint64_t coop_saved_target[128];
++    bool coop_pushed_target = coop_host_push_target_for_obj(obj, coop_saved_target);
++
+     if (flags[ot] & flags0_2_balle) {
+         DO_BALLE(obj);
+     }
+     if (flags[ot] & flags0_0x20_has_detect_zone) {
+-        SET_DETECT_ZONE_FLAG(obj);
++        if (coop_is_host() && obj->type != TYPE_21_PHOTOGRAPHE) {
++            coop_host_update_detect_zone_all_players(obj);
++        } else {
++            SET_DETECT_ZONE_FLAG(obj);
++        }
+     }
+     if (flags[ot] & flags2_1_check_tile_type) {
+         calc_btyp(obj);
+     }
+     if (flags[ot] & flags1_0x80_read_cmd) {
+         GET_OBJ_CMD(obj);
+-//        if (obj->id == debug_obj_id) {
+-//            printf("obj %d [%02d]: cmd %d\n", obj->id, obj->cmd_offset, obj->cmd);
+-//        }
+     } else {
+         obj->cmd = GO_NOP;
+     }
+@@ -1514,13 +1522,20 @@ void DO_ONE_OBJECT(obj_t* obj) {
+     if (obj->main_etat == 2) {
+         OBJ_IN_THE_AIR(obj);
+     }
++    if (coop_pushed_target) {
++        coop_host_pop_target_for_obj(coop_saved_target);
++    }
+     if (obj->flags.follow_enabled) {
+         SET_RAY_DIST(obj);
+     } else {
+         obj->ray_dist = 10000;
+     }
+     if (flags[ot] & flags1_0x40_special_platform) {
++        coop_pushed_target = coop_host_push_target_for_obj(obj, coop_saved_target);
+         DO_SPECIAL_PLATFORM(obj);
++        if (coop_pushed_target) {
++            coop_host_pop_target_for_obj(coop_saved_target);
++        }
+     }
+     if (flags[ot] & flags0_0x20_has_detect_zone) {
+         DO_RAY_IN_ZONE(obj);
+@@ -1529,6 +1544,14 @@ void DO_ONE_OBJECT(obj_t* obj) {
+ 
+ //58388
+ void build_active_table(void) {
++    if (coop_is_host()) {
++        coop_build_active_table_host();
++        return;
++    }
++    if (coop_is_client()) {
++        coop_build_active_table_client();
++        return;
++    }
+     actobj.objects[0] = -1;
+     actobj.num_active_objects = 0;
+     s32 screen_center_x = xmap + 160;
+@@ -1594,9 +1617,16 @@ void DO_CLING_ANIMS(void) {
+         if (EOA(obj)) {
+             id_Cling_1up = -1;
+             if (ray_mode != MODE_3_MORT_DE_RAYMAN && ray_mode != MODE_4_MORT_DE_RAYMAN_ON_MS) {
+-                Add_One_RAY_lives();
++                if (coop_is_client()) {
++                    ray.hit_points = (status_bar.max_hitp == 4) ? status_bar.max_hitp : 2;
++                } else {
++                    Add_One_RAY_lives();
++                }
+             }
+             obj->flags.alive = 0;
++            if (coop_is_client()) {
++                obj->is_active = 0;
++            }
+         }
+     }
+ 
+@@ -1610,6 +1640,9 @@ void DO_CLING_ANIMS(void) {
+         if (EOA(obj)) {
+             id_Cling_Pow = -1;
+             obj->flags.alive = 0;
++            if (coop_is_client()) {
++                obj->is_active = 0;
++            }
+         }
+     }
+ }
+@@ -1618,6 +1651,9 @@ void DO_CLING_ANIMS(void) {
+ void DO_OBJECTS_ANIMS(void) {
+     for (s32 i = 0; i < actobj.num_active_objects; ++i) {
+         obj_t* obj = level.objects + actobj.objects[i];
++        if (coop_is_client() && !coop_client_owns_object_type(obj->type)) {
++            continue;
++        }
+         if (obj->type != TYPE_204_BLACK_RAY && obj->type != TYPE_205_BLACK_FIST) {
+             DO_ANIM(obj);
+         }
+@@ -1629,6 +1665,19 @@ void DO_OBJECTS(void) {
+     if (id_Cling_1up != -1 || id_Cling_Pow != -1) {
+         DO_CLING_ANIMS();
+     }
++    if (coop_is_client()) {
++        coop_client_push_local_buoys();
++        for (s32 i = 0; i < actobj.num_active_objects; ++i) {
++            obj_t* obj = level.objects + actobj.objects[i];
++            if (!coop_client_owns_object_type(obj->type)) continue;
++            ot = obj->type;
++            if (obj->is_active) {
++                DO_ONE_OBJECT(obj);
++            }
++        }
++        coop_client_update_ray_dists();
++        return;
++    }
+     if (lidol_to_allocate != 0) {
+         allocate_toons(lidol_source_obj, 7);
+         lidol_to_allocate = 0;
+@@ -1661,6 +1710,9 @@ void DO_OBJECTS(void) {
+ void MOVE_OBJECTS(void) {
+     for (s32 i = 0; i < actobj.num_active_objects; ++i) {
+         obj_t* obj = level.objects + actobj.objects[i];
++        if (coop_is_client() && !coop_client_owns_object_type(obj->type)) {
++            continue;
++        }
+         if (debug_obj_id == obj->id && obj->x <= debug_obj_xmin) {
+             BREAKPOINT; // added for debugging
+         }
+@@ -2503,6 +2555,7 @@ void INIT_MOTEUR(u8 new_lvl) {
+         scroll_end_x = scroll_start_x;
+         xmap = scroll_start_x;
+     }
++    coop_on_level_init(new_lvl != 0);
+ }
+ 
+ //5A5B4
+@@ -2638,6 +2691,7 @@ void restore_gendoor_link(void) {
+ 
+ //5A8E4
+ void DONE_MOTEUR_LEVEL(void) {
++    coop_on_level_done();
+     /* 34FEC 801597EC -O2 -msoft-float */
+     restore_gendoor_link();
+     if (!bonus_map && departlevel && get_next_bonus_level(num_level) == 0 && !fin_continue) {
+@@ -2746,7 +2800,25 @@ void DO_MOTEUR2(void) {
+     DO_WIZ_AFTER_BONUS_MAP();
+     DO_PERFECT_BONUS_MAP();
+     DO_OBJECTS_ANIMS();
+-    if (ray.flags.alive) {
++    if (coop_bubble_is_local_bubbled()) {
++        if (coop_is_host() && fin_boss) {
++            /* Never softlock boss victory if host was bubbled on final hit */
++            coop_bubble_self_revive_debug();
++            ray.main_etat = 0;
++            ray.sub_etat = 0;
++            ray.iframes_timer = -1;
++            TEST_SIGNPOST();
++        }
++        /* Pause forced camera auto-panning (TYPE_64_SCROLL) while bubbled so the player can
++           float freely to teammates; once popped, DO_AUTO_SCROLL() resumes from the new spot! */
++        scroll_x = -1;
++        scroll_y = -1;
++        h_scroll_speed = 0;
++        v_scroll_speed = 0;
++        MOVE_OBJECTS();
++        build_active_table();
++        RECALE_ALL_OBJECTS();
++    } else if (ray.flags.alive) {
+         if (dead_time != 64) {
+             ray.follow_id = -1;
+         }
+@@ -2915,6 +2987,7 @@ void RAY_DEMIRAY(void) {
+         rms = ray;
+         ray = level.objects[reduced_rayman_id];
+         ray.animations = rms.animations;
++        ray.anim_count = rms.anim_count;
+         PlaySnd(206, -1);
+     } else {
+         raytmp = rms;
+diff --git a/src/objinit.c b/src/objinit.c
+index d52c061..2592abb 100644
+--- a/src/objinit.c
++++ b/src/objinit.c
+@@ -515,6 +515,11 @@ void init_struct_level(void) {
+ 
+ //5F2D4
+ void INIT_OBJECTS(u8 a1) {
++    /* Co-op level changes can arrive while Rayman still rides the frying pan (host-driven exit,
++       bubble with pan): give the real abilities back before dropping the pan state. */
++    if (coop_is_active() && ray_on_poelle) {
++        RayEvts = SauveRayEvts;
++    }
+     ray_on_poelle = 0;
+     nb_cymbal_in_map = 0;
+     IsBossThere = 0;
+diff --git a/src/objupdate.c b/src/objupdate.c
+index f6f0b5e..34ba405 100644
+--- a/src/objupdate.c
++++ b/src/objupdate.c
+@@ -740,6 +740,9 @@ void DoOneUpRaymanCollision(obj_t* obj) {
+     }
+     obj->flags.alive = 0;
+     take_bonus(obj->id);
++    if (coop_is_host()) {
++        coop_host_broadcast_pickup(COOP_PICKUP_ONEUP, 0u, (int16_t)(status_bar.lives + (id_Cling_1up != -1 ? 1 : 0)), obj->id);
++    }
+ }
+ 
+ //61D10
+@@ -808,6 +811,9 @@ void DoPoingPowerupRaymanCollision(obj_t* obj) {
+     save1.poing_sub_etat = poing.sub_etat;
+     poing_obj->sub_etat = poing_obj->init_sub_etat;
+     PlaySnd(11, obj->id);
++    if (coop_is_host()) {
++        coop_host_broadcast_pickup(COOP_PICKUP_FIST_UPGRADE, 0u, (int16_t)obj->sub_etat, obj->id);
++    }
+ }
+ 
+ //61EA0
+@@ -865,8 +871,15 @@ void DoWizRaymanCollision(obj_t* obj) {
+         }
+         life_becoz_wiz = 1;
+         status_bar.num_wiz -= 100;
++        if (coop_is_host()) {
++            coop_host_broadcast_pickup(COOP_PICKUP_ONEUP, 0u,
++                                       (int16_t)(status_bar.lives + (id_Cling_1up != -1 ? 1 : 0)), -1);
++        }
+     }
+     start_pix_gerbe(obj->screen_x + 10, obj->screen_y + 10);
++    if (coop_is_host()) {
++        coop_host_broadcast_pickup(COOP_PICKUP_TING, 0u, status_bar.num_wiz, obj->id);
++    }
+ }
+ 
+ //62024
+@@ -923,6 +936,7 @@ void DoReducteurRaymanCollision(obj_t* obj) {
+ 
+ //62140
+ void DoSignPostRaymanCollision(obj_t* obj) {
++    coop_host_sync_sax_saved_hp_before_exit();
+     TEST_SIGNPOST();
+     life_becoz_wiz = 0;
+ }
+@@ -979,9 +993,14 @@ void TEST_SIGNPOST(void) {
+         }
+ 
+         if (should_change_level) {
+-            DO_FADE_OUT(); // added in PC version
+-            ChangeLevel();
+-            gele = 0;
++            if (coop_is_client()) {
++                ray.speed_x = 0;
++                ray.speed_y = 0;
++            } else {
++                DO_FADE_OUT(); // added in PC version
++                ChangeLevel();
++                gele = 0;
++            }
+         } else {
+             ray.speed_x = 0;
+             ray.speed_y = 0;
+@@ -1005,7 +1024,7 @@ void TEST_SIGNPOST(void) {
+         ray.speed_x = 0;
+         ray.speed_y = 0;
+         if (ray.sub_etat == 14) {
+-            if (EOA(&ray)) {
++            if (EOA(&ray) && !coop_is_client()) {
+                 ChangeLevel();
+                 gele = 0;
+             }
+@@ -1034,6 +1053,9 @@ void DoPancarteRaymanCollision(obj_t* obj) {
+         stop_all_snd();
+         DO_FADE_OUT();
+         restoreGameState(&save2);
++        if (coop_is_host()) {
++            coop_host_return_to_map();
++        }
+         new_world = 1;
+         if (life_becoz_wiz) {
+             --status_bar.lives;
+@@ -1438,6 +1460,7 @@ void DO_PHOTOGRAPHE_CMD(obj_t* obj) {
+         ray.is_active = 1;
+         restore_gendoor_link();
+         saveGameState(obj, &save1);
++        coop_host_broadcast_checkpoint(obj->id, (int16_t)obj->x, (int16_t)obj->y);
+         correct_gendoor_link(1);
+         obj->timer = 0;
+     } else if (!RayEvts.tiny && !obj->flags.hurtbyfist && OBJ_IN_ZONE(obj) && ray.follow_id == -1
+diff --git a/src/pcmain.c b/src/pcmain.c
+index 88896b9..f47ce43 100644
+--- a/src/pcmain.c
++++ b/src/pcmain.c
+@@ -6,6 +6,30 @@ void InitData(void) {
+ 
+ //17084
+ void DO_GROS_MOTEUR_NORMAL(u8 need_update_display_map) {
++    if (coop_is_active()) {
++        if (coop_is_game_over_waiting()) {
++            coop_pump_idle();
++            if (coop_is_host()) {
++                if (ValidButPressed()) {
++                    coop_choose_continue(true);
++                } else if (TOUCHE(SC_ESCAPE)) {
++                    coop_choose_continue(false);
++                }
++            }
++            if (need_update_display_map) {
++                update_display_map(&BIG_MAP);
++            }
++            return;
++        }
++        if (coop_is_host_paused()) {
++            coop_pump_idle();
++            if (need_update_display_map) {
++                update_display_map(&BIG_MAP);
++            }
++            return;
++        }
++        coop_pre_tick();
++    }
+     if (CarteSonAutorisee && gele != 1) {
+         manage_snd(); //TODO
+     }
+@@ -18,6 +42,9 @@ void DO_GROS_MOTEUR_NORMAL(u8 need_update_display_map) {
+             DO_MOTEUR2(); //TODO
+         }
+     }
++    if (coop_is_active()) {
++        coop_post_tick();
++    }
+     get_luciole();
+     if (need_update_display_map) {
+         update_display_map(&BIG_MAP);
+@@ -26,6 +53,7 @@ void DO_GROS_MOTEUR_NORMAL(u8 need_update_display_map) {
+ 
+ //170E0
+ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
++    coop_input_bind_semantic_controls();
+     RaymanDansUneMapDuJeu = 1;
+     DoFirstFlocons();
+     fin_continue = 0;
+@@ -80,8 +108,14 @@ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
+         if (Mode_Pad == 0) {
+             readinput();
+         }
++        coop_character_modal_tick(false);
++        const bool coop_game_paused = coop_character_game_paused();
+         // NOTE: may be repeated depending on display_mode?
+-        DO_GROS_MOTEUR_NORMAL(1);
++        if (!coop_game_paused) {
++            DO_GROS_MOTEUR_NORMAL(1);
++        } else {
++            coop_pump_idle();
++        }
+         if (need_timer) {
+             clock_ticks();
+         }
+@@ -120,6 +154,7 @@ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
+         } else {
+             DISPLAY_FIXE(left_time);
+         }
++        coop_render_hud_overlays();
+ 
+         rayverse_do_debug_cheats();
+ 
+@@ -146,14 +181,20 @@ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
+             display_obj_links();
+         }
+ 
+-        if (TOUCHE(SC_ESCAPE)) {
++        if (!coop_is_active() && TOUCHE(SC_ESCAPE)) {
+             if (nb_fade == 0 && !GoMenu) {
+                 if (!get_casse_brique_ON() && !ModeDemo && !gele && dead_time == 64) {
+                      GoMenu = 1;
+                 }
+             }
+         }
+-        DO_OPTIONS_IN_GAME(); //TODO
++        if (!coop_character_modal_blocks_input() || GoMenu) {
++            DO_OPTIONS_IN_GAME(); //TODO
++        }
++        coop_character_options_return(false);
++        if (coop_is_active() && TOUCHE(SC_F9) && getenv("RAYVERSE_COOP_SELF_REVIVE") != NULL) {
++            coop_bubble_self_revive_debug();
++        }
+         if (get_casse_brique_ON() && !get_casse_brique_active()) {
+             set_casse_brique_ON(0);
+             RESET_TOUCHE(SC_ESCAPE);
+@@ -162,10 +203,10 @@ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
+             MapTimePause = 0;
+         }
+         ++MapTimePause;
+-        if (MapTimePause >= 21600) {
++        if (MapTimePause >= 21600 && !coop_is_active()) {
+             in_pause = 1;
+         }
+-        if (in_pause) {
++        if (in_pause && !coop_is_active()) {
+             if (!GoMenu) {
+                 if (fade == 65) {
+                     Do_Effect_Pause();
+@@ -174,8 +215,12 @@ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
+                     in_pause = 0;
+                 }
+             }
++        } else if (coop_is_active()) {
++            in_pause = 0;
++        }
++        if (!coop_character_modal_blocks_input()) {
++            HANDLE_KEY(a1);
+         }
+-        HANDLE_KEY(a1);
+ 
+         // NOTE: timer shenanigans?
+ //        DO_GROS_MOTEUR_NORMAL(1);
+@@ -185,8 +230,10 @@ void DO_MAIN_LOOP_PC_NORMAL(u8* a1) {
+         if (need_timer && use_sync && end_of_frame) {
+             //stub
+         }
++        coop_character_modal_draw(false);
+         endsynchro();
+     }
++    coop_character_modal_reset();
+     RaymanDansUneMapDuJeu = 0;
+ }
+ 
+diff --git a/src/proto.h b/src/proto.h
+index 1e009a5..25e2897 100644
+--- a/src/proto.h
++++ b/src/proto.h
+@@ -533,6 +533,7 @@ void DO_DARK_POING_COLLISION(obj_t* obj, s16 sprite);
+ void DO_DARK_REACT(obj_t* obj);
+ void DO_DARK_SORT_COMMAND(obj_t* obj);
+ void DO_DARK_SORT_COLLISION(obj_t* obj);
++void DARK_SORT_CURSE_RAY(s16 sub_etat);
+ void allocate_DARK_SORT(s16 x, s16 y, s16 sub_etat, s16 iframes);
+ void DoAnnuleDarkSortRaymanCollision(obj_t* obj);
+ void corde_en_bas(void);
+diff --git a/src/ray.c b/src/ray.c
+index be04edc..d99a4ab 100644
+--- a/src/ray.c
++++ b/src/ray.c
+@@ -108,6 +108,10 @@ void rayMayLandOnAnObject(u8* param_1, s16 obj_id) {
+             cur_type = cur_obj->type;
+             if (cur_type == TYPE_PI || cur_type == TYPE_HERSE_HAUT || cur_type == TYPE_HERSE_BAS_NEXT) {
+                 unk_y += 8;
++            } else if (coop_is_client() &&
++                       (cur_type == TYPE_BOING_PLAT || cur_type == TYPE_BIG_BOING_PLAT) &&
++                       cur_obj->main_etat == 2) {
++                unk_y += 4;
+             }
+ 
+             if (Abs(cur_obj->ray_dist) < unk_y && !(block_flags[(u8) calc_typ_trav(&ray, 2)] & 0x10)) {
+@@ -168,7 +172,57 @@ void rayMayLandOnAnObject(u8* param_1, s16 obj_id) {
+                     }
+                 }
+ 
+-                switch (cur_obj->type)
++                if (coop_is_client()) {
++                    if (cur_obj->type == TYPE_MOVE_START_PLAT) {
++                        if (cur_obj->main_etat == 0 && cur_obj->sub_etat == 0)
++                            skipToLabel(cur_obj, 0, true);
++                    } else if (cur_obj->type == TYPE_MOVE_START_NUA) {
++                        if (!(cur_obj->main_etat == 0 && cur_obj->sub_etat == 10))
++                            skipToLabel(cur_obj, 0, true);
++                    } else if (cur_obj->type == TYPE_CRUMBLE_PLAT) {
++                        /* Local per-player disappearing cloud/platform */
++                    } else if (cur_obj->type == TYPE_TAMBOUR1) {
++                        cur_obj->config = 0x10;
++                        if (cur_obj->main_etat == 0) {
++                            if (cur_obj->sub_etat == 7) {
++                                set_main_and_sub_etat(cur_obj, 2, 0);
++                                PlaySnd(110, cur_obj->id);
++                            } else if (cur_obj->sub_etat == 9) {
++                                set_main_and_sub_etat(cur_obj, 2, 2);
++                                PlaySnd(112, cur_obj->id);
++                            }
++                        }
++                    } else if (cur_obj->type == TYPE_TAMBOUR2) {
++                        cur_obj->config = 0x10;
++                        set_main_and_sub_etat(cur_obj, 2, 1);
++                        PlaySnd(111, cur_obj->id);
++                    } else if (cur_obj->type == TYPE_FALLPLAT || cur_obj->type == TYPE_LIFTPLAT) {
++                        skipToLabel(cur_obj, 0, true);
++                    } else if (cur_obj->type == TYPE_BOUEE_JOE) {
++                        /* Per-player Joe buoy: nothing to trigger on Host */
++                    } else if (cur_obj->type == TYPE_UFO_IDC) {
++                        /* Per-player flying saucer once the plug is in */
++                        if (finBosslevel.helped_joe_2)
++                            START_UFO(cur_obj);
++                    } else {
++                        coop_client_notify_land_on_object(cur_obj->id, ray.speed_y);
++                    }
++                    /* Frying pan mount runs locally on guest too */
++                    if (cur_obj->type == TYPE_POELLE && !(cur_obj->main_etat == 0 && cur_obj->sub_etat == 1)) {
++                        set_main_and_sub_etat(cur_obj, 0, 1);
++                        cur_obj->flags.follow_enabled = 0;
++                        ray.follow_id = -1;
++                        ray.speed_x = 1;
++                        /* Already riding (e.g. re-landing after a bubble revive): RayEvts is the
++                           restricted pan set, so keep the real abilities saved. */
++                        if (!ray_on_poelle) {
++                            SauveRayEvts = RayEvts;
++                        }
++                        ray_on_poelle = 1;
++                        memset(&RayEvts, 0, sizeof(RayEvts));
++                        RayEvts.poing = 1;
++                    }
++                } else switch (cur_obj->type)
+                 {
+                     case TYPE_CYMBALE:
+                         cur_obj->link = 0;
+@@ -252,12 +306,17 @@ void rayMayLandOnAnObject(u8* param_1, s16 obj_id) {
+                         break;
+                     case TYPE_POELLE:
+                         if (!(cur_obj->main_etat == 0 && cur_obj->sub_etat == 1)) {
++                            /* Co-op: re-landing while already riding must not overwrite the
++                               saved real abilities with the restricted pan set. */
++                            bool keep_saved_evts = coop_is_active() && ray_on_poelle;
+                             set_main_and_sub_etat(cur_obj, 0, 1);
+                             cur_obj->flags.follow_enabled = 0;
+                             ray_on_poelle = 1;
+                             ray.follow_id = -1;
+                             ray.speed_x = 1;
+-                            SauveRayEvts = RayEvts;
++                            if (!keep_saved_evts) {
++                                SauveRayEvts = RayEvts;
++                            }
+                             memset(&RayEvts, 0, sizeof(RayEvts));
+                             RayEvts.poing = 1;
+                             RayEvts.hang = 0;
+@@ -1993,8 +2052,13 @@ void RAY_IN_THE_AIR(void) {
+         }
+     }
+     if (num_world == world_2_music && num_level == 15 && (xmapmax < ray.x + 150) && (mp.height * 16 - 100 < ray.y) && ray.hit_points != -1) {
+-        ChangeLevel();
+-        DO_FADE_OUT();
++        if (coop_is_client()) {
++            coop_client_handle_ray_collision(-2, TYPE_42_SIGNPOST);
++        } else {
++            coop_host_sync_sax_saved_hp_before_exit();
++            ChangeLevel();
++            DO_FADE_OUT();
++        }
+     }
+ }
+ 
+@@ -2008,9 +2072,11 @@ void terminateFistWhenRayDies(void) {
+ 
+ //700A4
+ void snifRayIsDead(obj_t* obj) {
+-    --status_bar.lives;
++    if (!coop_is_active()) {
++        --status_bar.lives;
++        status_bar.num_wiz = 0;
++    }
+     RayEvts.super_helico = 0;
+-    status_bar.num_wiz = 0;
+     if (!ray_se_noie && !(ray.main_etat == 3 && ray.sub_etat == 32)) {
+         lidol_to_allocate = 5;
+         lidol_source_obj = obj;
+@@ -2035,18 +2101,26 @@ void rayfallsinwater(void) {
+     dead_time = 1;
+     ray.iframes_timer = 120;
+     ray_se_noie = true;
+-    allocate_splash(&ray);
++    if (!coop_is_client()) {
++        allocate_splash(&ray); /* Client: Host spawns the synced splash from our pose */
++    }
+     terminateFistWhenRayDies();
+     start_cd_perdu();
+ }
+ 
+ //701A8
+ u8 RAY_DEAD(void) {
++    if (coop_bubble_is_local_bubbled()) {
++        return true;
++    }
+     if (ray.x < LEFT_MAP_BORDER - 10 ||
+             (ray.screen_y + ray.offset_by < -20 && scroll_y == -1) ||
+             ray.x > RIGHT_MAP_BORDER + 10 ||
+             ray.screen_y > SCREEN_HEIGHT - 20
+     ) {
++        if (coop_bubble_try_enter(true)) {
++            return true;
++        }
+         ray.hit_points = 0;
+         RAY_HIT(1, 0);
+     } else {
+@@ -2057,6 +2131,9 @@ u8 RAY_DEAD(void) {
+             if (ray.btypes[0] == BTYP_WATER && ray.follow_id == -1 && ray.main_etat != 6) {
+                 rayfallsinwater();
+             } else if (ray.y + ray.offset_by > (mp.height + 1) * 16) {
++                if (coop_bubble_try_enter(true)) {
++                    return true;
++                }
+                 set_main_and_sub_etat(&ray, 2, 9);
+                 if (ray.speed_y < 0) {
+                     ray.speed_y = 0;
+@@ -2066,6 +2143,9 @@ u8 RAY_DEAD(void) {
+         if ((ray.main_etat == 2 && ray.sub_etat == 9) ||
+                 (ray.main_etat == 3 && (ray.sub_etat == 22 || ray.sub_etat == 32) && EOA(&ray))
+         ) {
++            if (coop_bubble_try_enter(true)) {
++                return true;
++            }
+             --dead_time;
+             if (dead_time != 0 || fin_du_jeu) {
+                 ray.follow_id = -1;
+@@ -2320,6 +2400,9 @@ void DO_MORT_DE_RAY(void) {
+         ray_on_poelle = 0;
+     }
+     if (EOA(&ray) || !(ray.main_etat == 2 && ray.sub_etat == 8)) {
++        if (coop_bubble_try_enter(false)) {
++            return;
++        }
+         snifRayIsDead(&ray);
+         dead_time = 128;
+         gerbe = 1;
+@@ -2377,19 +2460,26 @@ void RAY_FOLLOW(void) {
+     s16 other_spd_y;
+     obj_t* other_obj = &level.objects[ray.follow_id];
+ 
+-    if (flags[other_obj->type] & flags1_0x10_move_x)
+-        other_spd_x = instantSpeed(other_obj->speed_x);
+-    else
+-        other_spd_x = other_obj->speed_x;
++    if (coop_is_client() && !coop_client_owns_object_type(other_obj->type)) {
++        /* Host-synced platforms/plums already carried ray.x by exact wire delta (dx) and
++           snapped ray.y to exact top surface in apply_wire_to_obj(); only apply per-tick
++           local horizontal sprite follow_x (e.g. ROULETTE wheels), never double-apply speed_x/y! */
++        ray.speed_x += other_obj->follow_x;
++    } else {
++        if (flags[other_obj->type] & flags1_0x10_move_x)
++            other_spd_x = instantSpeed(other_obj->speed_x);
++        else
++            other_spd_x = other_obj->speed_x;
+ 
+-    if (flags[other_obj->type] & flags1_0x20_move_y)
+-        other_spd_y = instantSpeed(other_obj->speed_y);
+-    else
+-        other_spd_y = other_obj->speed_y;
++        if (flags[other_obj->type] & flags1_0x20_move_y)
++            other_spd_y = instantSpeed(other_obj->speed_y);
++        else
++            other_spd_y = other_obj->speed_y;
+ 
+-    ray.speed_x = other_spd_x + ray.speed_x;
+-    ray.speed_x += other_obj->follow_x; /* a little strange */
+-    ray.speed_y = other_spd_y + (ray.speed_y + other_obj->follow_y);
++        ray.speed_x = other_spd_x + ray.speed_x;
++        ray.speed_x += other_obj->follow_x; /* a little strange */
++        ray.speed_y = other_spd_y + (ray.speed_y + other_obj->follow_y);
++    }
+     TEST_FIN_FOLLOW();
+     if (!(other_obj->is_active))
+         ray.follow_id = -1;
+diff --git a/src/rayverse.c b/src/rayverse.c
+index 3c3c26d..938ad95 100644
+--- a/src/rayverse.c
++++ b/src/rayverse.c
+@@ -81,3 +81,11 @@
+ #include "stoneman.c"
+ #include "trumpet.c"
+ #include "ufo.c"
++
++// Clean Rayman 1 Co-op engine modules
++#include "coop_input.c"
++#include "coop_target.c"
++#include "coop_bubble.c"
++#include "coop_runtime.c"
++#include "coop_render.c"
++#include "coop_character_picker.c"
+diff --git a/src/rayverse.h b/src/rayverse.h
+index a94c605..e871bf9 100644
+--- a/src/rayverse.h
++++ b/src/rayverse.h
+@@ -20,6 +20,11 @@
+ 
+ #ifdef _WIN32
+ // Headers specific to Windows
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <winsock2.h>
++#include <ws2tcpip.h>
+ #include <malloc.h>
+ #include <windows.h>
+ #include <mmsystem.h> // needed for dsound.h
+@@ -51,5 +56,6 @@
+ #include "types.h"  // Rayverse type definitions
+ #include "proto.h"  // Rayverse function prototypes
+ #include "data.c"   // Rayverse global variables
++#include "coop.h"   // Clean Rayman 1 Co-op API
+ 
+ #endif //RAYVERSE_H
+diff --git a/src/save.c b/src/save.c
+index d84f596..ca840e7 100644
+--- a/src/save.c
++++ b/src/save.c
+@@ -425,13 +425,18 @@ void restoreGameState(save_state_t* save_state) {
+         ray.main_etat = save_state->ray_main_etat;
+         ray.sub_etat = save_state->ray_sub_etat;
+         if (save_state == &save1) {
+-            switch(save_state->poing_sub_etat) {
+-                case 1: case 3: case 8: case 10: {
+-                    save_state->poing_sub_etat = 1;
+-                } break;
+-                case 5: case 12: {
+-                    save_state->poing_sub_etat = 3;
+-                } break;
++            if (coop_is_active()) {
++                /* Per-player fist downgrade already happened when entering bubble */
++                save_state->poing_sub_etat = poing.sub_etat;
++            } else {
++                switch(save_state->poing_sub_etat) {
++                    case 1: case 3: case 8: case 10: {
++                        save_state->poing_sub_etat = 1;
++                    } break;
++                    case 5: case 12: {
++                        save_state->poing_sub_etat = 3;
++                    } break;
++                }
+             }
+         }
+         poing_obj->init_sub_etat = save_state->poing_sub_etat;
+diff --git a/src/skops.c b/src/skops.c
+index 2c766a8..ce84316 100644
+--- a/src/skops.c
++++ b/src/skops.c
+@@ -275,9 +275,10 @@ void DO_SOL_ENFONCE(void) {
+      * PC treats state 3/7 as a death/reset state here. The PS1 routine uses
+      * state 3/52 instead, reflecting a platform-specific Rayman state table.
+      */
+-    if (ray_mode == 3 ||
++    if ((ray_mode == 3 ||
+         (ray.main_etat == 2 && ray.sub_etat == 9) ||
+-        (ray.main_etat == 3 && (ray.sub_etat == 23 || ray.sub_etat == 7))) {
++        (ray.main_etat == 3 && (ray.sub_etat == 23 || ray.sub_etat == 7))) &&
++        (!coop_is_host() || !coop_any_player_near(0, 0, 32000, 32000))) {
+         sko_enfonce_enable = 0;
+         pixels_enfonce = 0;
+     }
+@@ -555,7 +556,8 @@ void DO_SKO(obj_t* obj) {
+         DO_SKO_PINCE(obj);
+         DO_SOL_ENFONCE();
+ 
+-        if (obj->x + obj->offset_bx < ray.x && ray_mode != 3) {
++        /* Co-op applies this per player in coop_post_tick() (ray may be a pushed guest target) */
++        if (!coop_is_active() && obj->x + obj->offset_bx < ray.x && ray_mode != 3) {
+             RAY_HIT(true, obj);
+         }
+ 
+diff --git a/src/sound.c b/src/sound.c
+index 0b1cec8..b01df55 100644
+--- a/src/sound.c
++++ b/src/sound.c
+@@ -884,7 +884,7 @@ void setvol(s16 obj_id) {
+         u8 vol = get_managed_sound_volume(obj_id, pile->snd);
+         pile->field_C = vol;
+ 
+-        if (pile->end_time == map_time) {
++        if (coop_is_active() ? (map_time >= pile->end_time) : (pile->end_time == map_time)) {
+             s16 snd = pile->snd;
+             s32 effective_volume = get_effective_sound_volume(snd, vol);
+             s16 voice_id = KeyOn(bank_to_use[snd], (u8)pile->prog, (u8)pile->tone, (u8)pile->note, (u8)effective_volume, (u8)pile->pan);
+diff --git a/src/special.c b/src/special.c
+index 29750c5..b90b68f 100644
+--- a/src/special.c
++++ b/src/special.c
+@@ -486,6 +486,7 @@ void fix_numlevel(obj_t* obj) {
+                 You_Win = 1;
+                 fin_du_jeu = 1;
+                 fin_dark = 1;
++                coop_host_broadcast_game_won();
+             }
+             break;
+     }
+@@ -721,6 +722,11 @@ void DO_GROWING_PLATFORM(void) {
+     {
+         if (seed_plant_latched == false)
+         {
++            if (coop_is_client()) {
++                coop_client_handle_ray_collision(-3, TYPE_38_GRAINE);
++                seed_plant_latched = true;
++                return;
++            }
+             oldest_obj = oldest_planted();
+             if (oldest_obj->is_active) {
+                 DO_NOVA(oldest_obj);
+diff --git a/src/types.h b/src/types.h
+index 2cad9b2..eded053 100644
+--- a/src/types.h
++++ b/src/types.h
+@@ -453,7 +453,7 @@ typedef struct level_obj_t {
+ } level_obj_t;
+ 
+ typedef struct active_objects_t {
+-    s16 objects[100];
++    s16 objects[512];
+     s16 num_active_objects;
+ } active_objects_t;
+ 
+diff --git a/src/win32_main.c b/src/win32_main.c
+index 2bcc1ba..a5e9cd6 100644
+--- a/src/win32_main.c
++++ b/src/win32_main.c
+@@ -11,7 +11,7 @@ float get_seconds_elapsed(s64 start, s64 end) {
+ }
+ 
+ void message_box(const char* message) {
+-	MessageBoxA(global_app_state.win32.window, message, "Rayverse", MB_ICONERROR);
++	MessageBoxA(global_app_state.win32.window, message, "Rayman 1 Co-op", MB_ICONERROR);
+ }
+ 
+ WINDOWPLACEMENT window_position = { sizeof(window_position) };
+@@ -145,10 +145,18 @@ LRESULT CALLBACK win32_main_window_callback(HWND window, UINT message, WPARAM wp
+     } break;
+     case WM_ERASEBKGND:
+     case WM_MOUSEMOVE: break;
++    case WM_CHAR:
++    case WM_MOUSEWHEEL: {
++        (void)coop_lobby_win32_input(message, (uintptr_t)wparam, (intptr_t)lparam);
++    } break;
+     case WM_KEYDOWN:
+     case WM_KEYUP:
+     case WM_SYSKEYDOWN:
+     case WM_SYSKEYUP: {
++        if ((message == WM_KEYDOWN || message == WM_KEYUP) &&
++            coop_lobby_win32_input(message, (uintptr_t)wparam, (intptr_t)lparam)) {
++            break;
++        }
+         //https://stackoverflow.com/questions/8737566/rolling-ones-own-keyboard-input-system-in-c-c
+         u32 vk_code = (u32) wparam;
+         u32 scancode = ((lparam >> 16) & 0x7f) | ((lparam & (1 << 24)) != 0 ? 0x80 : 0);
+@@ -192,10 +200,23 @@ LRESULT CALLBACK win32_main_window_callback(HWND window, UINT message, WPARAM wp
+             } break;
+         }
+     } break;
+-    case WM_LBUTTONDOWN: {
++    case WM_LBUTTONDOWN:
++    case WM_LBUTTONDBLCLK: {
+         global_app_state.was_client_leftclicked = true;
+         global_app_state.click_x = (s16)(lparam & 0xFFFF);
+         global_app_state.click_y = (s16)(lparam >> 16);
++        if (!coop_lobby_win32_input(message, (uintptr_t)wparam, (intptr_t)lparam) &&
++            message == WM_LBUTTONDOWN) {
++            int w = global_app_state.client_width;
++            int h = global_app_state.client_height;
++            if (w > 0 && h > 0) {
++                int x = global_app_state.click_x * SCREEN_WIDTH / w;
++                int y = global_app_state.click_y * SCREEN_HEIGHT / h;
++                if (!coop_character_menu_click(x, y)) {
++                    (void)coop_options_click(x, y);
++                }
++            }
++        }
+     } break;
+ 	//case WM_ERASEBKGND: {
+ 	//	result = TRUE; // prevent flickering
+@@ -303,7 +324,7 @@ int main(int argc, char** argv) {
+ 	WNDCLASSA window_class;
+ 	memset(&window_class, 0, sizeof(window_class));
+ 
+-	window_class.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
++	window_class.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC | CS_DBLCLKS;
+ 	window_class.lpfnWndProc = win32_main_window_callback;
+ 	window_class.hInstance = app_state->win32.instance;
+ 	window_class.lpszClassName = "Rayverse";
+@@ -325,7 +346,7 @@ int main(int argc, char** argv) {
+ 	int initial_width = desired_window_rect.right - desired_window_rect.left;
+ 	int initial_height = desired_window_rect.bottom - desired_window_rect.top;
+ 
+-	app_state->win32.window = CreateWindowEx(0, window_class.lpszClassName, "Rayverse", window_style, 0, 0, 
++	app_state->win32.window = CreateWindowEx(0, window_class.lpszClassName, "Rayman 1 Co-op", window_style, 0, 0,
+ 		initial_width, initial_height, NULL, NULL, app_state->win32.instance, 0);
+ 
+ 	if (!app_state->win32.window) {
+@@ -389,11 +410,16 @@ int main(int argc, char** argv) {
+ 	app_state->flip_clock = get_clock();
+ 
+ 	global_app_state.running = true;
+-	return main_Ray(argc, argv); // run the game!
++	coop_parse_args(argc, argv);
++	int res = main_Ray(argc, argv); // run the game!
++	coop_stop();
++	return res;
+ }
+ 
+ void win32_prepare_frame(app_state_t* app_state) {
+ 	process_input(app_state->win32.window);
++	coop_pump_idle();
++	coop_lobby_network_frame();
+ 
+ 	glDrawBuffer(GL_BACK);
+ 	glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+diff --git a/src/worldmap.c b/src/worldmap.c
+index 33306d0..cc1c01a 100644
+--- a/src/worldmap.c
++++ b/src/worldmap.c
+@@ -746,8 +746,19 @@ void RESPOND_TO_LEFT(void) {
+ 
+ //69078
+ void DO_RAYMAN_IN_WLD_MAP(void) {
++    if (coop_is_active()) {
++        coop_on_world_map_tick();
++        if (coop_is_client()) {
++            if (coop_world_map_should_enter_level()) {
++                new_world = 1;
++            }
++            return;
++        }
++    }
++    bool accepts_map_input = !coop_character_modal_blocks_input();
++    const uint16_t map_actions = accepts_map_input ? coop_input_read_local() : 0u;
+     if (old_num_world == num_world_choice) {
+-        if (ValidButPressed()) {
++        if (accepts_map_input && ValidButPressed()) {
+             PositionStageNameCalcule = 0;
+             ModeAutoJumelle = 0;
+             if (num_world_choice == 18 || num_world_choice == 19 || num_world_choice == 20 || num_world_choice == 21 ||
+@@ -768,13 +779,13 @@ void DO_RAYMAN_IN_WLD_MAP(void) {
+                 new_world = 1;
+             }
+             ChangeJumelleSizeOK &= ~4;
+-        } else if (rightjoy()) {
++        } else if (accepts_map_input && (rightjoy() || (map_actions & COOP_ACTION_RIGHT))) {
+             RESPOND_TO_RIGHT();
+-        } else if (leftjoy()) {
++        } else if (accepts_map_input && (leftjoy() || (map_actions & COOP_ACTION_LEFT))) {
+             RESPOND_TO_LEFT();
+-        } else if (downjoy()) {
++        } else if (accepts_map_input && (downjoy() || (map_actions & COOP_ACTION_DOWN))) {
+             RESPOND_TO_DOWN();
+-        } else if (upjoy()) {
++        } else if (accepts_map_input && (upjoy() || (map_actions & COOP_ACTION_UP))) {
+             RESPOND_TO_UP();
+         }
+ 
+@@ -875,6 +886,22 @@ void FIN_WORLD_CHOICE(void) {
+ 
+ //695DC
+ void DETER_WORLD_AND_LEVEL(void) {
++    if (coop_is_client()) {
++        if (You_Win && fin_dark) {
++            /* Host won the game (COOP_HEVT_GAME_WON) while this Guest was on the World Map:
++               DEPART_WORLD plays the ending only for Candy Chateau's world */
++            num_world_choice = world_6_cake;
++            num_level_choice = 4;
++        }
++        /* Host already gave exact target (num_world_choice, num_level_choice) */
++        for (u8 i = 0; i < COUNT(t_world_info); ++i) {
++            if (t_world_info[i].world == num_world_choice) {
++                world_index = i;
++                break;
++            }
++        }
++        return;
++    }
+     world_index = num_world_choice;
+     if (!ModeDemo) {
+         world_info_t* world_info = t_world_info + num_world_choice;
+@@ -889,10 +916,14 @@ void DETER_WORLD_AND_LEVEL(void) {
+     } else if (num_world_choice == world_5_cave && num_level_choice == 4 && finBosslevel.helped_joe_1 && ModeDemo) {
+         RayEvts.firefly = 1;
+     } else if (num_world_choice == world_6_cake && finBosslevel.mr_dark) {
++        /* Mr Dark already beaten: Candy Chateau replays the ending (vanilla) */
+         You_Win = 1;
+         fin_du_jeu = 1;
+         new_world = 1;
+         fin_dark = 1;
++        if (coop_is_host()) {
++            coop_host_broadcast_game_won();
++        }
+     }
+ }
+ 
+@@ -924,11 +955,13 @@ void INIT_NEW_GAME(void) {
+     }
+ 
+     s32 save_index = positiony - 1;
+-    loadinforay_t* loadinfo = LoadInfoRay + save_index;
+-    loadinfo->lives = 3;
+-    loadinfo->tings = 0;
+-    loadinfo->cages = 0;
+-    loadinfo->continues = 9;
++    if (save_index >= 0 && save_index < (s32)COUNT(LoadInfoRay)) {
++        loadinforay_t* loadinfo = LoadInfoRay + save_index;
++        loadinfo->lives = 3;
++        loadinfo->tings = 0;
++        loadinfo->cages = 0;
++        loadinfo->continues = 9;
++    }
+     for (s32 i = 0; i < 23; ++i) { // NOTE: the loop only goes up to 23 here, not 24
+         bonus_perfect[i] = 0;
+     }
+@@ -1336,9 +1369,28 @@ void CHEAT_MODE_CONTINUE(void) {
+ void MAIN_CONTINUE_PRG(void) {
+     horloges(1);
+ 
+-    if ((ValidButPressed() || StartButPressed() || SelectButPressed()) &&
+-        ray.sub_etat >= 25 && ray.sub_etat <= 27
+-    ) {
++    bool trigger_continue = false;
++    if (coop_is_active() && coop_is_client()) {
++        int8_t dec = coop_client_get_continue_decision();
++        if (dec == 1 && ray.sub_etat >= 24 && ray.sub_etat <= 27) {
++            trigger_continue = true;
++        } else if (dec == -1) {
++            if (loop_timing != 255) {
++                loop_timing = -1;
++            } else {
++                fin_continue = 1;
++                save1.save_obj_id = -1;
++            }
++        }
++    } else if ((ValidButPressed() || StartButPressed() || SelectButPressed()) &&
++               ray.sub_etat >= 25 && ray.sub_etat <= 27) {
++        trigger_continue = true;
++        if (coop_is_host()) {
++            coop_host_notify_continue_choice(true);
++        }
++    }
++
++    if (trigger_continue) {
+         if (mapobj[0].timer != 128) {
+             mapobj[0].flags.alive = true;
+         }
+@@ -1370,6 +1422,10 @@ void MAIN_CONTINUE_PRG(void) {
+             break;
+         case 27:
+             ++loop_nb_trames;
++            if (coop_is_active() && coop_is_client() && loop_timing == 0 &&
++                coop_client_get_continue_decision() == 0 && loop_nb_trames >= 58) {
++                loop_nb_trames = 58;
++            }
+             if (loop_nb_trames == 60) {
+                 loop_nb_trames = 0;
+                 --loop_timing;
+@@ -1466,6 +1522,13 @@ void INIT_NO_MORE_CONTINUE(void) {
+ 
+ //6AB98
+ void MAIN_NO_MORE_CONTINUE_PRG(void) {
++    if (coop_is_active() && coop_is_client()) {
++        if (coop_client_get_continue_decision() != 0) {
++            fin_continue = 1;
++            save1.save_obj_id = -1;
++        }
++        return;
++    }
+     PROC_EXIT = SelectButPressed();
+     if (EOA(&ray)) {
+         PROC_EXIT = 1;
+@@ -1473,6 +1536,9 @@ void MAIN_NO_MORE_CONTINUE_PRG(void) {
+     if (PROC_EXIT) {
+         fin_continue = 1;
+         save1.save_obj_id = -1;
++        if (coop_is_host()) {
++            coop_host_notify_continue_choice(false);
++        }
+     }
+ }
+ 

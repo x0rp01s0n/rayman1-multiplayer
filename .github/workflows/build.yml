@@ -1,0 +1,74 @@
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  SDL_VERSION: 2.32.10
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglew-dev libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxss-dev libxinerama-dev libxkbcommon-dev libwayland-dev \
+            wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      # SDL2 is linked statically so players don't need it installed.
+      - name: Build SDL2
+        if: runner.os != 'Windows'
+        run: |
+          curl -sSfL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz" | tar xz
+          cmake -S "SDL2-$SDL_VERSION" -B .build/sdl -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON \
+            -DSDL_TEST=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_INSTALL_PREFIX="$PWD/.build/sdl-prefix"
+          cmake --build .build/sdl --parallel --target install
+
+      - name: Build game
+        if: runner.os != 'Windows'
+        run: ./build.sh -DCMAKE_PREFIX_PATH="$PWD/.build/sdl-prefix" -DGLEW_USE_STATIC_LIBS=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build game
+        if: runner.os == 'Windows'
+        run: ./build.ps1
+
+      - name: Package setup
+        shell: bash
+        run: |
+          pip install -r installer/requirements.txt
+          python installer/package.py .build/bin/rayverse${{ runner.os == 'Windows' && '.exe' || '' }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rayman1-coop-${{ runner.os }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --title "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
