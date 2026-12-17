@@ -8,6 +8,8 @@ It's built on [Rayverse](https://github.com/Falcury/rayverse), Falcury's PC reim
 
 Download the setup for your OS from Releases, run it and drop your Rayman Forever folder onto the window. If you only have the GOG installer (`setup_rayman_forever_1.21_(28045).exe`), drop that instead, it gets unpacked without running it. The setup copies the game files it needs and adds a shortcut.
 
+Need the official Rayman Forever installer? [Get Rayman Forever here (GOG release)](https://www.gog.com/en/game/rayman_forever)
+
 - **Windows:** the exe isn't signed, so SmartScreen will warn you. Click "More info", then "Run anyway".
 - **macOS:** Apple Silicon only for now. If macOS blocks the app, go to System Settings > Privacy & Security and click "Open Anyway".
 - **Linux:** extract the archive and run `Rayman1CoopSetup`.
