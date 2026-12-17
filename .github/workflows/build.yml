@@ -27,7 +27,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libglew-dev libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev \
             libxcursor-dev libxi-dev libxss-dev libxinerama-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+            wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev \
+            libboost-iostreams-dev libboost-filesystem-dev libboost-date-time-dev \
+            libboost-program-options-dev liblzma-dev libbz2-dev zlib1g-dev
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install boost xz
 
       # SDL2 is linked statically so players don't need it installed.
       - name: Build SDL2
@@ -47,11 +53,36 @@ jobs:
         if: runner.os == 'Windows'
         run: ./build.ps1
 
+      # innoextract lets the setup unpack the GOG installer, so it ships inside the setup
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          install: >-
+            git perl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-xz mingw-w64-ucrt-x86_64-bzip2 mingw-w64-ucrt-x86_64-zlib
+
+      - name: Build innoextract
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          ./installer/build-innoextract.sh -G Ninja -DCMAKE_EXE_LINKER_FLAGS=-static
+          ldd .build/innoextract/innoextract.exe
+          .build/innoextract/innoextract.exe --version
+
+      - name: Build innoextract
+        if: runner.os != 'Windows'
+        run: |
+          ./installer/build-innoextract.sh ${{ runner.os == 'macOS' && '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_PREFIX_PATH=$(brew --prefix)' || '' }}
+          ${{ runner.os == 'macOS' && 'otool -L' || 'ldd' }} .build/innoextract/innoextract
+          .build/innoextract/innoextract --version
+
       - name: Package setup
         shell: bash
         run: |
           pip install -r installer/requirements.txt
-          python installer/package.py .build/bin/rayverse${{ runner.os == 'Windows' && '.exe' || '' }}
+          ext=${{ runner.os == 'Windows' && '.exe' || '' }}
+          python installer/package.py .build/bin/rayverse$ext .build/innoextract/innoextract$ext
 
       - uses: actions/upload-artifact@v4
         with:

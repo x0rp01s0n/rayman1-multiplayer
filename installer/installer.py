@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Rayman 1 Co-op setup: copies the game files from your Rayman Forever folder next to the
-co-op build, creates a shortcut and starts the game. Run without arguments for the window,
-or `installer.py --game PATH` to install from a terminal."""
+"""Rayman 1 Co-op setup: copies the game files from your Rayman Forever folder (or unpacks them
+from the GOG installer) next to the co-op build, creates a shortcut and starts the game.
+Run without arguments for the window, or `installer.py --game PATH` to install from a terminal."""
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import plistlib
@@ -12,12 +13,16 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 
 NAME = "Rayman 1 Co-op"
 ROOT_FILES = ("VIGNET.DAT", "RAY.LNG", "SNDH8B.DAT", "SNDD8B.DAT", "SNDVIG.DAT")
 PCMAP_FILES = ("ALLFIX.DAT", "BRAY.DAT")
 BINARY = "rayverse.exe" if sys.platform == "win32" else "rayverse"
+NOTICES = ("LICENSE", "THIRD_PARTY.txt")
+INNOEXTRACT = "innoextract.exe" if sys.platform == "win32" else "innoextract"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def payload_dir():
@@ -47,6 +52,37 @@ def child(directory, name):
         return next((p for p in directory.iterdir() if p.name.casefold() == name.casefold()), None)
     except OSError:
         return None
+
+
+def is_installer(path):
+    return Path(path).is_file() and Path(path).suffix.lower() == ".exe"
+
+
+def unpack_installer(installer, destination):
+    """Unpack a GOG Rayman Forever installer without running it."""
+    tool = payload_dir() / INNOEXTRACT
+    if not tool.is_file():
+        tool = shutil.which("innoextract")
+        if tool is None:
+            raise ValueError("Can't unpack installers with this setup. Install the game and choose its folder instead.")
+    result = subprocess.run([str(tool), "--extract", "--silent", "--output-dir", str(destination), str(installer)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                            text=True, creationflags=NO_WINDOW)
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()
+        raise ValueError("Couldn't unpack that installer" + (f": {detail[-1]}" if detail else "."))
+
+
+@contextlib.contextmanager
+def game_source(source, status=lambda text: None):
+    """Yields the game folder for `source`, unpacking it first if it's an installer."""
+    if not is_installer(source):
+        yield find_game(source)
+        return
+    with tempfile.TemporaryDirectory(prefix="rayman1-coop-") as temp:
+        status("Unpacking the installer...")
+        unpack_installer(source, temp)
+        yield find_game(temp)
 
 
 def find_game(source):
@@ -144,6 +180,9 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
         command = [str(installed), *args]
 
     shutil.copyfile(binary, installed)
+    for notice in NOTICES:
+        if (payload_dir() / notice).is_file():
+            shutil.copyfile(payload_dir() / notice, target / notice)
     installed.chmod(installed.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if shortcuts:
         if sys.platform == "win32":
@@ -164,7 +203,7 @@ def windows_shortcuts(binary, args, target):
     )
     env = dict(os.environ, RC_NAME=NAME, RC_BINARY=str(binary), RC_ARGS=" ".join(args), RC_DIR=str(target))
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env, check=True,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                   creationflags=NO_WINDOW)
 
 
 def linux_shortcut(binary, args, target):
@@ -208,22 +247,30 @@ def gui():
         window = tk.Tk()
 
     window.title(f"{NAME} Setup")
-    window.geometry("520x330")
+    window.geometry("520x360")
     window.resizable(False, False)
     events = queue.Queue()
-    state = {"game": None, "command": None}
+    state = {"source": None, "command": None, "busy": False}
 
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill="both", expand=True)
     title_font = font.nametofont("TkDefaultFont").copy()
     title_font.configure(size=16, weight="bold")
     ttk.Label(frame, text=NAME, font=title_font).pack(anchor="w")
-    ttk.Label(frame, text="Bring your own Rayman Forever. This copies its game files, nothing is uploaded.",
+    ttk.Label(frame, text="Bring your own Rayman Forever: the installed game folder or the GOG installer. "
+                          "Its game files get copied, nothing is uploaded.",
               wraplength=480).pack(anchor="w", pady=(4, 12))
 
-    hint = "Drop your Rayman Forever folder here\nor click to choose it" if DND_FILES else "Click to choose your Rayman Forever folder"
-    drop = tk.Label(frame, text=hint, relief="groove", borderwidth=2, height=5, cursor="hand2")
+    hint = ("Drop your Rayman Forever folder or GOG installer here" if DND_FILES
+            else "Choose your Rayman Forever folder or GOG installer below")
+    drop = tk.Label(frame, text=hint, relief="groove", borderwidth=2, height=4, wraplength=460)
     drop.pack(fill="x")
+    choosers = ttk.Frame(frame)
+    choosers.pack(fill="x", pady=(8, 0))
+    folder_button = ttk.Button(choosers, text="Choose game folder...")
+    folder_button.pack(side="left")
+    installer_button = ttk.Button(choosers, text="Choose GOG installer...")
+    installer_button.pack(side="left", padx=(8, 0))
     status = ttk.Label(frame, text="", wraplength=480)
     status.pack(anchor="w", pady=(10, 6))
     bar = ttk.Progressbar(frame, mode="determinate")
@@ -234,57 +281,79 @@ def gui():
     play_button = ttk.Button(buttons, text="Play")
 
     def choose(path):
+        if state["busy"]:
+            return
         try:
-            state["game"] = find_game(path)
+            if is_installer(path):
+                state["source"] = Path(path)
+                message = "Got the GOG installer. Its game files get unpacked when you install."
+            else:
+                state["source"] = find_game(path)
+                message = "Found your game files. Ready to install."
         except (OSError, ValueError) as error:
-            state["game"] = None
+            state["source"] = None
             status.config(text=str(error), foreground="#b00020")
             install_button.config(state="disabled")
             return
-        drop.config(text=str(state["game"]))
-        status.config(text="Found your game files. Ready to install.", foreground="")
+        drop.config(text=str(state["source"]))
+        status.config(text=message, foreground="")
         install_button.config(state="normal")
 
-    def browse(_event=None):
+    def browse_folder():
         path = filedialog.askdirectory(title="Choose your Rayman Forever folder", mustexist=True)
         if path:
             choose(path)
 
-    def worker(game):
+    def browse_installer():
+        path = filedialog.askopenfilename(title="Choose the Rayman Forever GOG installer",
+                                          filetypes=[("GOG installer", "*.exe"), ("All files", "*")])
+        if path:
+            choose(path)
+
+    def set_busy(busy):
+        state["busy"] = busy
+        for button in (install_button, folder_button, installer_button):
+            button.config(state="disabled" if busy else "normal")
+
+    def worker(source):
         try:
-            command, target = install(game, progress=lambda done, total: events.put(("progress", done, total)))
+            with game_source(source, status=lambda text: events.put(("status", text))) as game:
+                events.put(("status", "Installing..."))
+                command, target = install(game, progress=lambda done, total: events.put(("progress", done, total)))
             events.put(("done", command, target))
         except Exception as error:
             events.put(("error", str(error)))
 
     def start_install():
-        install_button.config(state="disabled")
-        drop.unbind("<Button-1>")
+        set_busy(True)
         bar.pack(fill="x")
         status.config(text="Installing...", foreground="")
-        threading.Thread(target=worker, args=(state["game"],), daemon=True).start()
+        threading.Thread(target=worker, args=(state["source"],), daemon=True).start()
 
     def poll():
         while not events.empty():
             event = events.get()
-            if event[0] == "progress":
+            if event[0] == "status":
+                status.config(text=event[1])
+            elif event[0] == "progress":
                 bar.config(maximum=event[2], value=event[1])
             elif event[0] == "done":
                 state["command"] = event[1:]
                 status.config(text="Done. " + where_to_find_it())
                 install_button.pack_forget()
+                choosers.pack_forget()
                 play_button.pack(side="right")
             else:
                 status.config(text="Install failed: " + event[1], foreground="#b00020")
-                install_button.config(state="normal")
-                drop.bind("<Button-1>", browse)
+                set_busy(False)
         window.after(100, poll)
 
     def start_game():
         play(*state["command"])
         window.destroy()
 
-    drop.bind("<Button-1>", browse)
+    folder_button.config(command=browse_folder)
+    installer_button.config(command=browse_installer)
     install_button.config(command=start_install)
     play_button.config(command=start_game)
     if DND_FILES:
@@ -295,8 +364,8 @@ def gui():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=f"Install {NAME} from your Rayman Forever folder.")
-    parser.add_argument("--game", help="Rayman Forever folder; without it the setup window opens")
+    parser = argparse.ArgumentParser(description=f"Install {NAME} from your Rayman Forever folder or GOG installer.")
+    parser.add_argument("--game", help="Rayman Forever folder or GOG installer; without it the setup window opens")
     parser.add_argument("--no-shortcuts", action="store_true", help="don't add menu or desktop shortcuts")
     parser.add_argument("--play", action="store_true", help="start the game after installing")
     args = parser.parse_args()
@@ -304,8 +373,8 @@ def main():
         gui()
         return
     try:
-        game = find_game(args.game)
-        command, target = install(game, shortcuts=not args.no_shortcuts)
+        with game_source(args.game, status=print) as game:
+            command, target = install(game, shortcuts=not args.no_shortcuts)
     except (OSError, ValueError) as error:
         parser.exit(1, f"setup: {error}\n")
     print(f"installed to {target}")

@@ -6,7 +6,7 @@ It's built on [Rayverse](https://github.com/Falcury/rayverse), Falcury's PC reim
 
 ## Install
 
-Download the setup for your OS from Releases, run it and drop your Rayman Forever folder onto the window. It copies the game files it needs and adds a shortcut.
+Download the setup for your OS from Releases, run it and drop your Rayman Forever folder onto the window. If you only have the GOG installer (`setup_rayman_forever_1.21_(28045).exe`), drop that instead, it gets unpacked without running it. The setup copies the game files it needs and adds a shortcut.
 
 - **Windows:** the exe isn't signed, so SmartScreen will warn you. Click "More info", then "Run anyway".
 - **macOS:** Apple Silicon only for now. If macOS blocks the app, go to System Settings > Privacy & Security and click "Open Anyway".
@@ -27,8 +27,8 @@ You need Git, CMake and a C compiler. On Linux you also need SDL2 and GLEW, on m
 .\build.ps1     # Windows
 ```
 
-This fetches Rayverse at the commit in `upstream.env`, applies `patches/coop.patch`, copies in `overlay/` and builds `.build/bin/rayverse`. To install your own build, run `python3 installer/installer.py` (needs Tk).
+This fetches Rayverse at the commit in `upstream.env`, applies `patches/coop.patch`, copies in `overlay/` and builds `.build/bin/rayverse`. To install your own build, run `python3 installer/installer.py` (needs Tk). For the GOG installer support, build innoextract with `installer/build-innoextract.sh` (needs Boost and liblzma) and put it next to the game binary.
 
 ## License
 
-GPLv3, see [LICENSE](LICENSE). Rayverse is by Falcury and contributors, released under CC0. Rayman belongs to Ubisoft. This is an unofficial fan project.
+GPLv3, see [LICENSE](LICENSE). The setup bundles innoextract and its libraries, their licenses are in [installer/THIRD_PARTY.txt](installer/THIRD_PARTY.txt). Rayverse is by Falcury and contributors, released under CC0. Rayman belongs to Ubisoft. This is an unofficial fan project.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Freezes the setup with PyInstaller around a built game binary and archives it into dist/.
-Usage: python installer/package.py .build/bin/rayverse[.exe]"""
+Usage: python installer/package.py .build/bin/rayverse[.exe] [innoextract[.exe]]"""
 import os
 from pathlib import Path
 import platform
@@ -10,7 +10,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 root = here.parent
-binary = Path(sys.argv[1]).resolve()
+payload = [Path(arg).resolve() for arg in sys.argv[1:]]
 dist = root / "dist"
 work = root / ".build" / "pyinstaller"
 system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
@@ -22,7 +22,8 @@ subprocess.run([
     sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
     "--onedir" if system == "macos" else "--onefile",
     "--name", name,
-    "--add-binary", f"{binary}{os.pathsep}payload",
+    *(arg for path in payload for arg in ("--add-binary", f"{path}{os.pathsep}payload")),
+    *(arg for path in (root / "LICENSE", here / "THIRD_PARTY.txt") for arg in ("--add-data", f"{path}{os.pathsep}payload")),
     "--collect-all", "tkinterdnd2",
     "--distpath", str(work / "dist"), "--workpath", str(work / "build"), "--specpath", str(work),
     str(here / "installer.py"),
