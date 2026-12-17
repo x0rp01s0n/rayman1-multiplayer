@@ -7,6 +7,8 @@ on:
 
 env:
   SDL_VERSION: 2.32.10
+  XZ_VERSION: 5.8.5
+  XZ_SHA256: 7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789
 
 jobs:
   build:
@@ -33,7 +35,7 @@ jobs:
 
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
-        run: brew install boost xz
+        run: brew install boost
 
       # SDL2 is linked statically so players don't need it installed.
       - name: Build SDL2
@@ -66,15 +68,37 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          ./installer/build-innoextract.sh -G Ninja -DCMAKE_EXE_LINKER_FLAGS=-static
-          ldd .build/innoextract/innoextract.exe
+          # point at the static bzip2, CMake otherwise picks the DLL import library libbz2.dll.a
+          ./installer/build-innoextract.sh -G Ninja -DUSE_LTO=OFF -DCMAKE_EXE_LINKER_FLAGS=-static \
+            -DBZIP2_LIBRARY_RELEASE=/ucrt64/lib/libbz2.a
           .build/innoextract/innoextract.exe --version
+          if ldd .build/innoextract/innoextract.exe | grep -iv '/c/windows/'; then exit 1; fi
+
+      # Homebrew only has a shared liblzma, so build a static one for macOS 11+
+      - name: Build liblzma
+        if: runner.os == 'macOS'
+        run: |
+          curl -sSfL -o .build/xz.tar.gz "https://github.com/tukaani-project/xz/releases/download/v$XZ_VERSION/xz-$XZ_VERSION.tar.gz"
+          echo "$XZ_SHA256  .build/xz.tar.gz" | shasum -a 256 -c -
+          tar xzf .build/xz.tar.gz -C .build
+          cmake -S ".build/xz-$XZ_VERSION" -B .build/xz -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DXZ_NLS=OFF -DXZ_TOOL_XZ=OFF -DXZ_TOOL_XZDEC=OFF -DXZ_TOOL_LZMADEC=OFF \
+            -DXZ_TOOL_LZMAINFO=OFF -DXZ_TOOL_SCRIPTS=OFF -DXZ_DOC=OFF -DCMAKE_INSTALL_PREFIX="$PWD/.build/xz-prefix"
+          cmake --build .build/xz --parallel --target install
 
       - name: Build innoextract
         if: runner.os != 'Windows'
         run: |
-          ./installer/build-innoextract.sh ${{ runner.os == 'macOS' && '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_PREFIX_PATH=$(brew --prefix)' || '' }}
-          ${{ runner.os == 'macOS' && 'otool -L' || 'ldd' }} .build/innoextract/innoextract
+          if [ "$RUNNER_OS" = macOS ]; then
+            # zlib and bzip2 come with macOS; drop dylibs Boost pulls in but innoextract doesn't use
+            ./installer/build-innoextract.sh -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DCMAKE_PREFIX_PATH="$PWD/.build/xz-prefix;$(brew --prefix)" \
+              -DZLIB_USE_STATIC_LIBS=OFF -DBZip2_USE_STATIC_LIBS=OFF -DCMAKE_EXE_LINKER_FLAGS=-Wl,-dead_strip_dylibs
+            if otool -L .build/innoextract/innoextract | tail -n +2 | grep -v -e '/usr/lib/' -e '/System/'; then exit 1; fi
+          else
+            ./installer/build-innoextract.sh
+            if ldd .build/innoextract/innoextract | grep -v -e linux-vdso -e ld-linux -e 'lib\(c\|m\|stdc++\|gcc_s\)\.so'; then exit 1; fi
+          fi
           .build/innoextract/innoextract --version
 
       - name: Package setup
