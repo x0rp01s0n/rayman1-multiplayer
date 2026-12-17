@@ -29,7 +29,7 @@ You need Git, CMake and a C compiler. On Linux you also need SDL2 and GLEW, on m
 .\build.ps1     # Windows
 ```
 
-This fetches Rayverse at the commit in `upstream.env`, applies `patches/coop.patch`, copies in `overlay/` and builds `.build/bin/rayverse`. To install your own build, run `python3 installer/installer.py` (needs Tk). For the GOG installer support, build innoextract with `installer/build-innoextract.sh` (needs Boost and liblzma) and put it next to the game binary.
+This fetches Rayverse at the commit in `upstream.env`, applies `patches/coop.patch`, copies in `overlay/` and builds `.build/bin/rayman1-coop`. To install your own build, run `python3 installer/installer.py` (needs Tk). For the GOG installer support, build innoextract with `installer/build-innoextract.sh` (needs Boost and liblzma) and put it next to the game binary.
 
 ## License
 
