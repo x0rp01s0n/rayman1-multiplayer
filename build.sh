@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the game from source: fetches the pinned Rayverse revision, applies the co-op patch
-# and overlay, and compiles it to .build/bin/rayverse. Extra arguments go to CMake.
+# and overlay, and compiles it to .build/bin/rayman1-coop. Extra arguments go to CMake.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -30,4 +30,4 @@ fi
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 cmake -S "$build/engine" -B "$build/cmake" -DCMAKE_BUILD_TYPE=Release "$@"
 cmake --build "$build/cmake" --config Release --parallel "$jobs"
-echo "built $build/bin/rayverse"
+echo "built $build/bin/rayman1-coop"

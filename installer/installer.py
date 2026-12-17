@@ -22,7 +22,8 @@ import icon
 NAME = "Rayman 1 Co-op"
 ROOT_FILES = ("VIGNET.DAT", "RAY.LNG", "SNDH8B.DAT", "SNDD8B.DAT", "SNDVIG.DAT")
 PCMAP_FILES = ("ALLFIX.DAT", "BRAY.DAT")
-BINARY = "rayverse.exe" if sys.platform == "win32" else "rayverse"
+BINARY = "rayman1-coop.exe" if sys.platform == "win32" else "rayman1-coop"
+OLD_BINARY = "rayverse.exe" if sys.platform == "win32" else "rayverse"   # name used up to 1.0.2
 NOTICES = ("LICENSE", "THIRD_PARTY.txt")
 INNOEXTRACT = "innoextract.exe" if sys.platform == "win32" else "innoextract"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -195,8 +196,15 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
     else:
         installed = target / BINARY
         command = [str(installed), *args]
+        with contextlib.suppress(OSError):
+            (target / OLD_BINARY).unlink()
 
     shutil.copyfile(binary, installed)
+    if sys.platform == "win32" and icons.get("ico"):
+        try:
+            embed_windows_icon(installed, icons["ico"])
+        except OSError:
+            pass                                       # only cosmetic
     for notice in NOTICES:
         if (payload_dir() / notice).is_file():
             shutil.copyfile(payload_dir() / notice, target / notice)
@@ -208,6 +216,34 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
             linux_shortcut(installed, args, target, icons.get("png"))
     progress(len(files) + 1, len(files) + 1)
     return command, target
+
+
+def embed_windows_icon(exe, ico_file):
+    """Puts the icon into the exe's resources, which Explorer and the taskbar show for it."""
+    import ctypes
+    from ctypes import wintypes
+    import struct
+    data = Path(ico_file).read_bytes()
+    _, _, count = struct.unpack_from("<HHH", data)
+    group = struct.pack("<HHH", 0, 1, count)
+    images = []
+    for index in range(count):
+        width, height, colors, _, planes, bits, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * index)
+        group += struct.pack("<BBBBHHIH", width, height, colors, 0, planes, bits, size, index + 1)
+        images.append(data[offset:offset + size])
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.BeginUpdateResourceW.restype = wintypes.HANDLE
+    kernel32.UpdateResourceW.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD,
+                                         ctypes.c_char_p, wintypes.DWORD)
+    kernel32.EndUpdateResourceW.argtypes = (wintypes.HANDLE, wintypes.BOOL)
+    handle = kernel32.BeginUpdateResourceW(str(exe), False)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    ok = all(kernel32.UpdateResourceW(handle, 3, index + 1, 0, image, len(image))        # RT_ICON
+             for index, image in enumerate(images))
+    ok = ok and kernel32.UpdateResourceW(handle, 14, 1, 0, group, len(group))            # RT_GROUP_ICON
+    if not kernel32.EndUpdateResourceW(handle, not ok) or not ok:
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def windows_shortcuts(binary, args, target, icon_file=None):
@@ -236,6 +272,7 @@ def linux_shortcut(binary, args, target, icon_file=None):
         f'Exec="{binary}" {" ".join(args)}\n'
         f"Path={target}\n"
         + (f"Icon={icon_file}\n" if icon_file else "")
+        + f"StartupWMClass={Path(binary).name}\n"
         + "Terminal=false\n"
         "Categories=Game;\n"
     )

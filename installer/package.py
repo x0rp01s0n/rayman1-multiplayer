@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Freezes the setup with PyInstaller around a built game binary and archives it into dist/.
-Usage: python installer/package.py .build/bin/rayverse[.exe] [innoextract[.exe]]"""
+Usage: python installer/package.py .build/bin/rayman1-coop[.exe] [innoextract[.exe]]"""
 import os
 from pathlib import Path
 import platform

@@ -106,7 +106,7 @@ jobs:
         run: |
           pip install -r installer/requirements.txt
           ext=${{ runner.os == 'Windows' && '.exe' || '' }}
-          python installer/package.py .build/bin/rayverse$ext .build/innoextract/innoextract$ext
+          python installer/package.py .build/bin/rayman1-coop$ext .build/innoextract/innoextract$ext
 
       - uses: actions/upload-artifact@v4
         with:

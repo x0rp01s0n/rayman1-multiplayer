@@ -63,7 +63,10 @@ else()
     endif()
 endif()
 
+# The engine is Rayverse, the program is Rayman 1 Co-op: name the binary after it,
+# so docks, task managers and app menus show our name and match it to the shortcut.
 set_target_properties(rayverse PROPERTIES
+    OUTPUT_NAME rayman1-coop
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/../bin"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/../bin"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/../bin"

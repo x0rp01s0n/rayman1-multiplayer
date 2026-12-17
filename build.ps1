@@ -1,5 +1,5 @@
 # Builds the game from source on Windows: fetches the pinned Rayverse revision, applies the
-# co-op patch and overlay, and compiles it to .build\bin\rayverse.exe. Extra arguments go to CMake.
+# co-op patch and overlay, and compiles it to .build\bin\rayman1-coop.exe. Extra arguments go to CMake.
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $build = if ($env:BUILD_DIR) { $env:BUILD_DIR } else { Join-Path $root ".build" }
@@ -25,4 +25,4 @@ Copy-Item -Recurse -Force (Join-Path $root "overlay\*") $engine
 
 Run cmake -S $engine -B (Join-Path $build "cmake") @args
 Run cmake --build (Join-Path $build "cmake") --config Release --parallel
-Write-Host "built $build\bin\rayverse.exe"
+Write-Host "built $build\bin\rayman1-coop.exe"
