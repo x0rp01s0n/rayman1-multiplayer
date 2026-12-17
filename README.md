@@ -31,6 +31,29 @@ You need Git, CMake and a C compiler. On Linux you also need SDL2 and GLEW, on m
 
 This fetches Rayverse at the commit in `upstream.env`, applies `patches/coop.patch`, copies in `overlay/` and builds `.build/bin/rayman1-coop`. To install your own build, run `python3 installer/installer.py` (needs Tk). For the GOG installer support, build innoextract with `installer/build-innoextract.sh` (needs Boost and liblzma) and put it next to the game binary.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/showcase/revive.gif" alt="A player punches a teammate's bubble open"><br><sub>Fallen players float in a bubble until a teammate punches it open</sub></td>
+    <td width="33%"><img src="docs/showcase/mr-sax.gif" alt="Eight players fighting Mr Sax"><br><sub>Eight players against Mr Sax</sub></td>
+    <td width="33%"><img src="docs/showcase/cloud.gif" alt="Player 2 riding a cloud in the Blue Mountains"><br><sub>Riding the clouds in the Blue Mountains</sub></td>
+  </tr>
+  <tr>
+    <td colspan="3"><img src="docs/showcase/plum.gif" width="100%" alt="Riding a plum, both players' screens side by side"><br><sub>Riding a plum, seen from both players' screens. Everyone has their own camera</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/showcase/bubble.webp" alt="A player floating in the revive bubble next to a teammate"><br><sub>The revive bubble</sub></td>
+    <td><img src="docs/showcase/caves-of-skops.webp" alt="Players in the Caves of Skops"><br><sub>Caves of Skops</sub></td>
+    <td><img src="docs/showcase/the-hard-rocks.webp" alt="Players in The Hard Rocks"><br><sub>The Hard Rocks</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/showcase/twilight-gulch.webp" alt="Two players in Twilight Gulch"><br><sub>Twilight Gulch</sub></td>
+    <td><img src="docs/showcase/picture-city.webp" alt="Players in Picture City"><br><sub>Picture City</sub></td>
+    <td><img src="docs/showcase/band-land.webp" alt="Players in Band Land"><br><sub>Band Land</sub></td>
+  </tr>
+</table>
+
 ## License
 
 GPLv3, see [LICENSE](LICENSE). The setup bundles innoextract and its libraries, their licenses are in [installer/THIRD_PARTY.txt](installer/THIRD_PARTY.txt). Rayverse is by Falcury and contributors, released under CC0. Rayman belongs to Ubisoft. This is an unofficial fan project.
