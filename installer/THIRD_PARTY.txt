@@ -3,7 +3,8 @@ Third-party software in the Rayman 1 Co-op setup
 
 The setup includes innoextract to unpack the GOG Rayman Forever installer without
 running it. innoextract is built from source (see upstream.env for the exact commit)
-and statically linked with Boost, liblzma, bzip2 and zlib. Their licenses follow.
+and statically linked with Boost and liblzma, plus bzip2 and zlib where the OS
+doesn't provide them. Their licenses follow.
 
 innoextract
 https://constexpr.org/innoextract/ - https://github.com/dscharrer/innoextract
