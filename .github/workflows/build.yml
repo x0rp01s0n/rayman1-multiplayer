@@ -73,7 +73,7 @@ jobs:
       - name: Build innoextract
         if: runner.os != 'Windows'
         run: |
-          ./installer/build-innoextract.sh ${{ runner.os == 'macOS' && '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_PREFIX_PATH=$(brew --prefix)' || '' }}
+          ./installer/build-innoextract.sh ${{ runner.os == 'macOS' && '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_PREFIX_PATH=$(brew --prefix) -DZLIB_USE_STATIC_LIBS=OFF -DBZip2_USE_STATIC_LIBS=OFF' || '' }}
           ${{ runner.os == 'macOS' && 'otool -L' || 'ldd' }} .build/innoextract/innoextract
           .build/innoextract/innoextract --version
 

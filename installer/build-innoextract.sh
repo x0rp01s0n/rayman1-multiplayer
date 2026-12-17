@@ -15,6 +15,8 @@ fi
 git -C "$src" checkout -q -f "$INNOEXTRACT_COMMIT"
 # Boost.System is header-only these days and newer Boost releases no longer ship the stub library
 perl -0pi -e 's/\n\tsystem\n/\n/' "$src/CMakeLists.txt"
+# Newer MinGW headers declare isatty() themselves, which clashes with innoextract's own replacement
+perl -pi -e 's/^using util::isatty;\n//' "$src/src/util/windows.hpp"
 
 cmake -S "$src" -B .build/innoextract -DCMAKE_BUILD_TYPE=Release -DUSE_STATIC_LIBS=ON \
     -DCMAKE_POLICY_DEFAULT_CMP0167=OLD -DBUILD_TESTS=OFF "$@"
