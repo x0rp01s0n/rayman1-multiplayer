@@ -68,7 +68,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          ./installer/build-innoextract.sh -G Ninja -DUSE_LTO=OFF -DCMAKE_EXE_LINKER_FLAGS=-static
+          # point at the static bzip2, CMake otherwise picks the DLL import library libbz2.dll.a
+          ./installer/build-innoextract.sh -G Ninja -DUSE_LTO=OFF -DCMAKE_EXE_LINKER_FLAGS=-static \
+            -DBZIP2_LIBRARY_RELEASE=/ucrt64/lib/libbz2.a
           .build/innoextract/innoextract.exe --version
           if ldd .build/innoextract/innoextract.exe | grep -iv '/c/windows/'; then exit 1; fi
 
