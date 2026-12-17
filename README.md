@@ -16,7 +16,7 @@ Download the setup for your OS from Releases, run it and drop your Rayman Foreve
 
 One player picks Host Game, everyone else picks Join Game and enters the host's IP. Games on your LAN show up in the list automatically. The default port is 27888 (UDP), and everyone has to be on the same release.
 
-There's no matchmaking, so to play over the internet the host needs to forward the port. A VPN like Tailscale or ZeroTier works too.
+There's no matchmaking, so to play over the internet the host needs to forward the port. A VPN like Radmin, Tailscale or ZeroTier works too.
 
 ## Building from source
 
