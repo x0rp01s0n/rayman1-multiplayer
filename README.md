@@ -2,7 +2,7 @@
 
 Online co-op for Rayman 1, up to 8 players. Each player has their own camera, health and fist, and the host keeps the world in sync.
 
-It's built on [Rayverse](https://github.com/Falcury/rayverse), Falcury's PC reimplementation of the game, pinned to commit `cd0f786`. No game files are included, so you need your own copy of Rayman Forever (PC 1.21, e.g. the GOG version).
+It's built on [Rayverse](https://github.com/Falcury/rayverse), Falcury's PC reimplementation of the game, pinned to commit `cd0f786`. No game files are included, so you need your own copy of Rayman Forever [Get it here](https://www.gog.com/en/game/rayman_forever) (PC 1.21, e.g. the GOG version).
 
 ## Install
 

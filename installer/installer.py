@@ -3,6 +3,7 @@
 from the GOG installer) next to the co-op build, creates a shortcut and starts the game.
 Run without arguments for the window, or `installer.py --game PATH` to install from a terminal."""
 import argparse
+import base64
 import contextlib
 import os
 from pathlib import Path
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+
+import icon
 
 NAME = "Rayman 1 Co-op"
 ROOT_FILES = ("VIGNET.DAT", "RAY.LNG", "SNDH8B.DAT", "SNDD8B.DAT", "SNDVIG.DAT")
@@ -44,6 +47,12 @@ def data_dir():
 
 
 def mac_app():
+    """/Applications when we may write there (admin accounts can), else ~/Applications."""
+    import pwd
+    system = Path("/Applications")
+    # with HOME pointing elsewhere (a test run) the app stays inside that home
+    if os.access(system, os.W_OK) and home() == Path(pwd.getpwuid(os.getuid()).pw_dir):
+        return system / f"{NAME}.app"
     return home() / "Applications" / f"{NAME}.app"
 
 
@@ -149,12 +158,19 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
         progress(done + 1, len(files) + 1)
     account = account_id(target)
     args = ["--coop-menu", str(account)]
+    try:
+        icons = icon.write_icons(target, game)
+    except OSError:
+        icons = {}
 
     if sys.platform == "darwin":
         app = mac_app()
-        shutil.rmtree(app, ignore_errors=True)
+        for old in {app, home() / "Applications" / f"{NAME}.app"}:
+            shutil.rmtree(old, ignore_errors=True)
         (app / "Contents" / "MacOS").mkdir(parents=True)
         (app / "Contents" / "Resources").mkdir()
+        if "icns" in icons:
+            shutil.copyfile(icons["icns"], app / "Contents" / "Resources" / "AppIcon.icns")
         installed = app / "Contents" / "Resources" / BINARY
         launcher = app / "Contents" / "MacOS" / "rayman1-coop"
         launcher.write_text(
@@ -169,6 +185,7 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
                 "CFBundleDisplayName": NAME,
                 "CFBundleIdentifier": "io.github.rayman1-coop",
                 "CFBundleExecutable": "rayman1-coop",
+                "CFBundleIconFile": "AppIcon",
                 "CFBundlePackageType": "APPL",
                 "CFBundleVersion": "1",
                 "LSMinimumSystemVersion": "11.0",
@@ -186,27 +203,29 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
     installed.chmod(installed.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if shortcuts:
         if sys.platform == "win32":
-            windows_shortcuts(installed, args, target)
+            windows_shortcuts(installed, args, target, icons.get("ico"))
         elif sys.platform != "darwin":
-            linux_shortcut(installed, args, target)
+            linux_shortcut(installed, args, target, icons.get("png"))
     progress(len(files) + 1, len(files) + 1)
     return command, target
 
 
-def windows_shortcuts(binary, args, target):
+def windows_shortcuts(binary, args, target, icon_file=None):
     script = (
         "$shell = New-Object -ComObject WScript.Shell;"
         "foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {"
         "  $link = $shell.CreateShortcut((Join-Path $dir ($env:RC_NAME + '.lnk')));"
         "  $link.TargetPath = $env:RC_BINARY; $link.Arguments = $env:RC_ARGS;"
-        "  $link.WorkingDirectory = $env:RC_DIR; $link.Save() }"
+        "  $link.WorkingDirectory = $env:RC_DIR;"
+        "  if ($env:RC_ICON) { $link.IconLocation = $env:RC_ICON + ',0' }; $link.Save() }"
     )
-    env = dict(os.environ, RC_NAME=NAME, RC_BINARY=str(binary), RC_ARGS=" ".join(args), RC_DIR=str(target))
+    env = dict(os.environ, RC_NAME=NAME, RC_BINARY=str(binary), RC_ARGS=" ".join(args), RC_DIR=str(target),
+               RC_ICON=str(icon_file or ""))
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env, check=True,
                    creationflags=NO_WINDOW)
 
 
-def linux_shortcut(binary, args, target):
+def linux_shortcut(binary, args, target, icon_file=None):
     applications = Path(os.environ.get("XDG_DATA_HOME") or home() / ".local" / "share") / "applications"
     applications.mkdir(parents=True, exist_ok=True)
     (applications / "rayman1-coop.desktop").write_text(
@@ -216,9 +235,14 @@ def linux_shortcut(binary, args, target):
         "Comment=Rayman 1 with online co-op\n"
         f'Exec="{binary}" {" ".join(args)}\n'
         f"Path={target}\n"
-        "Terminal=false\n"
+        + (f"Icon={icon_file}\n" if icon_file else "")
+        + "Terminal=false\n"
         "Categories=Game;\n"
     )
+    # most launchers notice the new entry on their own, this nudges the ones that keep a cache
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(applications)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def play(command, target):
@@ -232,7 +256,7 @@ def where_to_find_it():
     if sys.platform == "win32":
         return "Start it any time from the Start menu or your desktop."
     if sys.platform == "darwin":
-        return "Start it any time from Launchpad or ~/Applications."
+        return "Start it any time from Launchpad or your Applications folder."
     return "Start it any time from your app launcher."
 
 
@@ -247,6 +271,7 @@ def gui():
         window = tk.Tk()
 
     window.title(f"{NAME} Setup")
+    window.iconphoto(True, tk.PhotoImage(data=base64.b64encode(icon.png(icon.draw(setup=True), 2))))
     window.geometry("520x360")
     window.resizable(False, False)
     events = queue.Queue()
