@@ -56,4 +56,4 @@ This fetches Rayverse at the commit in `upstream.env`, applies `patches/coop.pat
 
 ## License
 
-GPLv3, see [LICENSE](LICENSE). The setup bundles innoextract and its libraries, their licenses are in [installer/THIRD_PARTY.txt](installer/THIRD_PARTY.txt). Rayverse is by Falcury and contributors, released under CC0. Rayman belongs to Ubisoft. This is an unofficial fan project.
+Co-op mod made by null234. GPLv3, see [LICENSE](LICENSE). The setup bundles innoextract and its libraries, their licenses are in [installer/THIRD_PARTY.txt](installer/THIRD_PARTY.txt). Rayverse is by Falcury and contributors, released under CC0. Rayman belongs to Ubisoft. This is an unofficial fan project.

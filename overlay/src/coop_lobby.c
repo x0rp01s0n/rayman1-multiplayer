@@ -1,6 +1,56 @@
 #include "coop_lan.c"
 #include "coop_lobby_servers.c"
 #include "coop_lobby_text.c"
+#ifdef _WIN32
+#include <shellapi.h>
+#endif
+
+/* Credit in the bottom-left corner, in a dark red from the menu background (the © Ubisoft
+   line sits bottom right). Clicking it opens the project page. */
+#define LOBBY_CREDIT_URL "https://github.com/x0rp01s0n/rayman1-multiplayer"
+enum { LOBBY_CREDIT_X = 5, LOBBY_CREDIT_Y = 188, LOBBY_CREDIT_COLOR = 206 };
+static const char lobby_credit[] = "MOD MADE BY NULL234";
+
+static const u8* lobby_credit_glyph(char ch) {
+    static const u8 glyphs[][8] = {
+        {'M', 17, 27, 21, 21, 17, 17, 17}, {'O', 14, 17, 17, 17, 17, 17, 14},
+        {'D', 30, 17, 17, 17, 17, 17, 30}, {'A', 14, 17, 17, 31, 17, 17, 17},
+        {'E', 31, 16, 16, 30, 16, 16, 31}, {'B', 30, 17, 17, 30, 17, 17, 30},
+        {'Y', 17, 17, 10, 4, 4, 4, 4},     {'N', 17, 25, 21, 19, 17, 17, 17},
+        {'U', 17, 17, 17, 17, 17, 17, 14}, {'L', 16, 16, 16, 16, 16, 16, 31},
+        {'2', 14, 17, 1, 2, 4, 8, 31},     {'3', 30, 1, 1, 14, 1, 1, 30},
+        {'4', 2, 6, 10, 18, 31, 2, 2},
+    };
+    for (size_t i = 0; i < sizeof(glyphs) / sizeof(glyphs[0]); ++i) {
+        if (glyphs[i][0] == (u8)ch) return glyphs[i] + 1;
+    }
+    return NULL;
+}
+
+static int lobby_credit_width(void) {
+    return (int)(sizeof(lobby_credit) - 1) * 6 - 1;
+}
+
+static void lobby_draw_credit(void) {
+    int x = LOBBY_CREDIT_X;
+    for (const char* c = lobby_credit; *c; ++c, x += 6) {
+        const u8* rows = lobby_credit_glyph(*c);
+        if (rows != NULL) lobby_draw_mark(x, LOBBY_CREDIT_Y, rows, LOBBY_CREDIT_COLOR);
+    }
+}
+
+static bool lobby_credit_hit(int x, int y) {
+    return x >= LOBBY_CREDIT_X - 3 && x <= LOBBY_CREDIT_X + lobby_credit_width() + 3 &&
+           y >= LOBBY_CREDIT_Y - 3 && y <= LOBBY_CREDIT_Y + 10;
+}
+
+static void lobby_open_credit_url(void) {
+#ifdef _WIN32
+    ShellExecuteA(NULL, "open", LOBBY_CREDIT_URL, NULL, NULL, SW_SHOWNORMAL);
+#else
+    SDL_OpenURL(LOBBY_CREDIT_URL);
+#endif
+}
 
 enum { LOBBY_HOST, LOBBY_JOIN, LOBBY_SETTINGS, LOBBY_EXIT, LOBBY_ROWS };
 enum {
@@ -95,7 +145,9 @@ static u32 lobby_ticks_ms(void) {
 }
 
 static bool lobby_click_coords(int x, int y, int clicks) {
-    if (!lobby_editing) {
+    if (!lobby_editing && lobby_credit_hit(x, y)) {
+        lobby_open_credit_url();
+    } else if (!lobby_editing) {
         for (int i = 0; i < LOBBY_ROWS; ++i) {
             const display_item_t* item = lobby_title + i;
             if (x >= item->centered_x_pos - 5 && x <= item->centered_x_pos + item->width + 5 &&
@@ -348,6 +400,7 @@ static void lobby_draw(void) {
             if (positiony == i) display_box_text_plasma(item, 1);
             else display_text(item->text, item->xpos, item->ypos, item->font_size, item->color);
         }
+        lobby_draw_credit();
     }
     if (lobby_message) display_text(lobby_message, lobby_editing ? 124 : 160, 181, 2, 1);
 }
