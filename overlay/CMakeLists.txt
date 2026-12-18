@@ -26,7 +26,7 @@ message(STATUS "Co-op build hash: ${COOP_BUILD_HASH}")
 target_compile_definitions(rayverse PRIVATE COOP_BUILD_HASH=0x${COOP_BUILD_HASH}u)
 
 if (WIN32)
-    target_link_libraries(rayverse PRIVATE user32 gdi32 winmm opengl32 glu32 ws2_32)
+    target_link_libraries(rayverse PRIVATE user32 gdi32 shell32 winmm opengl32 glu32 ws2_32)
     # GUI app: no console window next to the game
     set_target_properties(rayverse PROPERTIES WIN32_EXECUTABLE TRUE)
     if (MSVC)
