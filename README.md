@@ -9,9 +9,15 @@ It's built on [Rayverse](https://github.com/Falcury/rayverse), Falcury's PC reim
 You need two things: **the Rayman 1 Co-op setup** (download below) and **your own copy of Rayman Forever** ([Get it here](https://www.gog.com/en/game/rayman_forever)). The setup contains no game files, it takes them from your copy.
 
 <p align="center">
+  <b>1. The Rayman 1 Co-op setup (required)</b><br>
   <a href="https://github.com/x0rp01s0n/rayman1-multiplayer/releases/latest/download/rayman1-coop-windows-x86_64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078D6?style=for-the-badge" alt="Download for Windows"></a>
   <a href="https://github.com/x0rp01s0n/rayman1-multiplayer/releases/latest/download/rayman1-coop-macos-arm64.zip"><img src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-555555?style=for-the-badge" alt="Download for macOS (Apple Silicon)"></a>
   <a href="https://github.com/x0rp01s0n/rayman1-multiplayer/releases/latest/download/rayman1-coop-linux-x86_64.tar.gz"><img src="https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge" alt="Download for Linux"></a>
+</p>
+<p align="center">
+  <b>2. Your own copy of Rayman Forever (required)</b><br>
+  <a href="https://www.gog.com/en/game/rayman_forever"><img src="https://img.shields.io/badge/Get%20the%20game-Rayman%20Forever%20on%20GOG-86328A?style=for-the-badge" alt="Get Rayman Forever on GOG"></a><br>
+  <sub>GOG lists the game as Windows only. That doesn't matter here: you only need the GOG installer (<code>setup_rayman_forever_1.21_(28045).exe</code>, under "Offline backup game installers" in your GOG library), and the co-op setup takes the game files from it on Windows, macOS and Linux.</sub>
 </p>
 
 1. Download the setup for your OS and start it.
