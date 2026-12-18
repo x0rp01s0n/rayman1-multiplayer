@@ -18,7 +18,7 @@ You need two things: **the Rayman 1 Co-op setup** (download below) and **your ow
   <b>2. Your own copy of Rayman Forever (required)</b><br>
   <a href="https://www.gog.com/en/game/rayman_forever"><img src="https://img.shields.io/badge/Get%20the%20game-Rayman%20Forever%20on%20GOG-86328A?style=for-the-badge" alt="Get Rayman Forever on GOG"></a><br>
   <sub>Ignore GOG's "Windows only" label. You can buy it and play co-op on Windows, macOS (Apple Silicon), or Linux.
-Just download <code>setup_rayman_forever_1.21_(28045).exe</code> under "Offline backup game installers" in your GOG library; the co-op setup extracts the game files from it on any of those systems.</sub>
+Just download <code>setup_rayman_forever_1.21_(28045).exe</code> under "Offline backup game installers" in your GOG library. the co-op setup only needs that file and works on any OS.</sub>
 </p>
 
 - **Step 1:** Download the co-op setup for your OS and start it.
