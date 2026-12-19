@@ -175,6 +175,7 @@ bool coop_bubble_try_enter(bool instant_hazard);
 /* True when a local death would become a bubble instead of vanilla death */
 bool coop_bubble_will_catch_death(void);
 void coop_dark_curse_cancelled(void);
+void coop_host_record_dark_curse(int16_t sub_etat, int16_t x, int16_t y);
 void coop_bubble_tick_local(void);
 void coop_bubble_on_level_init(void);
 void coop_bubble_on_team_wipe_received(int16_t new_lives, int16_t new_continues, bool continue_needed);

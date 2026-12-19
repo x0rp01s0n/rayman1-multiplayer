@@ -160,7 +160,7 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
     account = account_id(target)
     args = ["--coop-menu", str(account)]
     try:
-        icons = icon.write_icons(target, game)
+        icons = icon.write_icons(target, target)
     except OSError:
         icons = {}
 

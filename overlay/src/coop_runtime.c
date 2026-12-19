@@ -9,12 +9,8 @@
 
 coop_state_t g_coop;
 
-/* Hash of the patched engine and co-op sources, set by CMake: only identical builds can play together */
-#ifndef COOP_BUILD_HASH
-#define COOP_BUILD_HASH 0x52314332u /* "R1C2" */
-#endif
 static uint32_t coop_build_hash(void) {
-    return COOP_BUILD_HASH;
+    return 0x52314332u; /* "R1C2" */
 }
 
 /* --- Bitmask packing for finBosslevel and shared RayEvts --- */
@@ -235,9 +231,28 @@ static uint8_t coop_alloc_free_color(uint8_t preferred) {
     return preferred % COOP_MAX_PLAYERS;
 }
 
+static void coop_reset_runtime_session_state(void) {
+    for (u8 i = 0u; i < 3u; ++i) {
+        g_coop.dark_boss_param[i] = -1;
+        g_coop.dark_boss_flag_types[i] = -1;
+    }
+}
+
+static void coop_clear_dark_boss_flags(void) {
+    if (coop_is_client()) {
+        for (u8 i = 0u; i < 3u; ++i) {
+            if (g_coop.dark_boss_param[i] == 1 && g_coop.dark_boss_flag_types[i] >= 0) {
+                flags[g_coop.dark_boss_flag_types[i]] &= ~flags0_0x80_boss;
+            }
+        }
+    }
+    coop_reset_runtime_session_state();
+}
+
 bool coop_start_host(uint16_t port, const char* bind_ip, uint32_t account_id) {
     coop_stop();
     memset(&g_coop, 0, sizeof(g_coop));
+    coop_reset_runtime_session_state();
     coop_lan_init(&g_coop.lan);
 
     uint32_t bind_v4 = 0u; /* INADDR_ANY */
@@ -274,6 +289,7 @@ bool coop_start_host(uint16_t port, const char* bind_ip, uint32_t account_id) {
 bool coop_start_client(const char* host_addr, uint16_t port, uint32_t account_id) {
     coop_stop();
     memset(&g_coop, 0, sizeof(g_coop));
+    coop_reset_runtime_session_state();
     coop_lan_init(&g_coop.lan);
 
     if (port == 0u) port = COOP_DEFAULT_PORT;
@@ -308,9 +324,14 @@ void coop_stop(void) {
         ev.kind = COOP_CEVT_DISCONNECT;
         coop_send_client_event(&ev);
     }
+    coop_clear_dark_boss_flags();
+    if (g_coop.dark2_text_on) {
+        TextDark2_Affiche = false;
+    }
     coop_lan_close(&g_coop.lan);
     coop_udp_close(&g_coop.udp);
     memset(&g_coop, 0, sizeof(g_coop));
+    coop_reset_runtime_session_state();
     g_coop.mode = COOP_MODE_SOLO;
     g_coop.active_checkpoint_id = -1;
 }
@@ -1300,42 +1321,33 @@ static void host_handle_guest_fist_hit(uint8_t slot, const coop_client_event_t* 
 }
 
 
-/* Host's Rayman is in the signpost win pose (fin_boss uses 3/7) */
-static bool s_guest_exit_pending = false;
-
 /* Per-player Mr Dark triggers. In vanilla the first step off the spawn point scrolls the camera
    and wakes Mr Dark, so a player counts as having entered his zone once they left their own
    spawn point (only checked while alive). */
-static bool s_spawn_valid = false;
-static s16 s_spawn_x = 0;
-
 static bool coop_local_left_spawn(void) {
-    if (!s_spawn_valid) {
-        s_spawn_valid = true;
-        s_spawn_x = ray.x;
+    if (!g_coop.spawn_valid) {
+        g_coop.spawn_valid = true;
+        g_coop.spawn_x = ray.x;
     }
-    return Abs(ray.x - s_spawn_x) >= 8;
+    return Abs(ray.x - g_coop.spawn_x) >= 8;
 }
 
 /* Anti-Rayman: Mr Dark's spell (TYPE_215_DARK_SORT sub_etat 4, host-run and synced) arms
    it; each player spawns their own once they have left their spawn point. */
-static bool s_br_armed = false;
-static bool s_br_triggered = false;
-
 static void coop_black_ray_trigger_tick(void) {
     if (level.objects == NULL || black_ray_obj_id < 0 || black_ray_obj_id >= level.nb_objects) return;
-    if (!s_br_armed) {
+    if (!g_coop.br_armed) {
         for (s16 i = 0; i < level.nb_objects; ++i) {
             const obj_t* o = &level.objects[i];
             if (o->type == TYPE_215_DARK_SORT && o->is_active && o->main_etat == 0 && o->sub_etat == 4) {
-                s_br_armed = true;
+                g_coop.br_armed = true;
                 break;
             }
         }
     }
     if (g_coop.local_lifecycle != COOP_LIFE_ALIVE || !ray.flags.alive || ray_mode == 3) return;
-    if (!coop_local_left_spawn() || !s_br_armed || s_br_triggered) return;
-    s_br_triggered = true;
+    if (!coop_local_left_spawn() || !g_coop.br_armed || g_coop.br_triggered) return;
+    g_coop.br_triggered = true;
     obj_t* br = &level.objects[black_ray_obj_id];
     if (br->flags.alive) return;
     br->hit_points = 0xFE;
@@ -1355,106 +1367,77 @@ static void coop_black_ray_trigger_tick(void) {
 }
 
 /* Mr Dark's curse spells (TYPE_215_DARK_SORT sub_etat 0..3: forced run, reversed controls, tiny,
-   no fist) home onto one player, and in co-op their collision no longer curses anyone
-   (DO_DARK_SORT_COLLISION). Once a curse has landed (its homing head is gone), each player is
-   cursed locally, once, when their own Rayman is at that spot: right away for whoever was hit,
-   later for a teammate who arrives there. */
-#define COOP_MAX_LANDED_CURSES 8
-typedef struct { s16 type, x, y; bool applied; } coop_landed_curse_t;
-static coop_landed_curse_t s_curses[COOP_MAX_LANDED_CURSES];
-static u8 s_curse_count = 0u;
-static s16 s_curse_head_type = -1;
-static s16 s_curse_head_x = 0, s_curse_head_y = 0;
-static u8 s_curse_gone_ticks = 0u;
-static s32 s_curse_last_time = 0;
-/* Forced run stays on until the spell-cancel sparkles (TYPE_236) end it, like in vanilla.
-   Something in co-op drops RayEvts.force_run after the first jump (cause not yet found):
-   re-assert it, and log every curse state change so it can be traced. */
-static bool s_force_run_cursed = false;
-static u8 s_dbg_force_run = 0xFFu, s_dbg_reverse = 0xFFu;
+   no fist) home onto one player. When a curse lands, the Host records its type and landing spot
+   and broadcasts COOP_HEVT_DARK_CURSE reliably. Each player is cursed locally, once, when their
+   own Rayman is at that spot: right away for whoever was hit, later for a teammate who arrives
+   there. Forced run stays on until the spell-cancel sparkles (TYPE_236) end it. */
+static void coop_record_landed_curse(int16_t type, int16_t x, int16_t y) {
+    if (type < 0 || type > 3) return;
+    for (uint8_t i = 0u; i < g_coop.dark_curse_count; ++i) {
+        const coop_landed_curse_t* c = &g_coop.dark_curses[i];
+        if (c->type == type && Abs(c->x - x) <= 16 && Abs(c->y - y) <= 16) {
+            return;
+        }
+    }
+    if (g_coop.dark_curse_count < COOP_MAX_LANDED_CURSES) {
+        coop_landed_curse_t* dst = &g_coop.dark_curses[g_coop.dark_curse_count++];
+        dst->type = type;
+        dst->x = x;
+        dst->y = y;
+        dst->applied = false;
+    }
+}
+
+void coop_host_record_dark_curse(int16_t sub_etat, int16_t x, int16_t y) {
+    if (!coop_is_host() || sub_etat < 0 || sub_etat > 3) return;
+    coop_record_landed_curse(sub_etat, x, y);
+    coop_host_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = COOP_HEVT_DARK_CURSE;
+    ev.arg_u8 = (uint8_t)sub_etat;
+    ev.epoch = g_coop.world_epoch;
+    ev.a = x;
+    ev.b = y;
+    coop_broadcast_host_event(&ev);
+}
 
 void coop_dark_curse_cancelled(void) {
-    s_force_run_cursed = false;
+    g_coop.force_run_cursed = false;
 }
 
 static void coop_dark_curse_tick(void) {
     if (level.objects == NULL) return;
-    const obj_t* head = NULL;
-    for (s16 i = 0; i < level.nb_objects; ++i) {
-        const obj_t* o = &level.objects[i];
-        if (o->type == TYPE_215_DARK_SORT && o->is_active && o->hit_points != 0 &&
-            o->main_etat == 0 && o->sub_etat <= 3) {
-            head = o;
-            break;
-        }
-    }
-    if (head != NULL) {
-        s_curse_head_type = head->sub_etat;
-        s_curse_head_x = (s16)(head->x + head->offset_bx);
-        s_curse_head_y = (s16)(head->y + head->offset_by);
-        s_curse_gone_ticks = 0u;
-    } else if (s_curse_head_type >= 0 && ++s_curse_gone_ticks >= 10u) {
-        coop_landed_curse_t* last = s_curse_count > 0u ? &s_curses[s_curse_count - 1u] : NULL;
-        if (last != NULL && last->type == s_curse_head_type && map_time - s_curse_last_time < 120 &&
-            Abs(last->x - s_curse_head_x) <= 240 && Abs(last->y - s_curse_head_y) <= 240) {
-            /* Same spell seen again after a short gap (lost snapshots): one curse, one spot */
-            last->x = s_curse_head_x;
-            last->y = s_curse_head_y;
-        } else if (s_curse_count < COOP_MAX_LANDED_CURSES) {
-            s_curses[s_curse_count].type = s_curse_head_type;
-            s_curses[s_curse_count].x = s_curse_head_x;
-            s_curses[s_curse_count].y = s_curse_head_y;
-            s_curses[s_curse_count].applied = false;
-            ++s_curse_count;
-        }
-        s_curse_last_time = map_time;
-        s_curse_head_type = -1;
-        s_curse_gone_ticks = 0u;
-    }
-
-    if (RayEvts.force_run != s_dbg_force_run || RayEvts.reverse != s_dbg_reverse) {
-        s_dbg_force_run = RayEvts.force_run;
-        s_dbg_reverse = RayEvts.reverse;
-        printf("[coop] curse W%d:L%d force_run=%d reverse=%d ray=%d,%d etat=%d/%d life=%d\n",
-               (int)num_world, (int)num_level, (int)RayEvts.force_run, (int)RayEvts.reverse,
-               (int)ray.x, (int)ray.y, (int)ray.main_etat, (int)ray.sub_etat, (int)g_coop.local_lifecycle);
-        fflush(stdout);
-    }
-
     if (g_coop.local_lifecycle != COOP_LIFE_ALIVE || !ray.flags.alive || ray_mode == 3) return;
-    if (s_force_run_cursed && RayEvts.force_run == 0) {
+    if (g_coop.force_run_cursed && RayEvts.force_run == 0) {
         RayEvts.force_run = 2;
         RayEvts.run = 1;
     }
     s32 rx = ray.x + ray.offset_bx;
     s32 ry = ray.y + ray.offset_by;
-    for (u8 i = 0u; i < s_curse_count; ++i) {
-        coop_landed_curse_t* c = &s_curses[i];
+    for (u8 i = 0u; i < g_coop.dark_curse_count; ++i) {
+        coop_landed_curse_t* c = &g_coop.dark_curses[i];
         if (c->applied || Abs(rx - c->x) > 160 || Abs(ry - c->y) > 240) continue;
         c->applied = true;
         if (!(c->type == 2 && RayEvts.tiny)) { /* RAY_DEMIRAY toggles: never undo tiny */
             DARK_SORT_CURSE_RAY(c->type);
         }
         if (c->type == 0) {
-            s_force_run_cursed = true;
+            g_coop.force_run_cursed = true;
         }
     }
 }
 /* Mr Dark's fight: while Rayman has no fist, his fist object is a scene prop that hangs on Mr
    Dark's rope and is later carried back by two electoons (TYPE_108). The Host moves its own
    poing_obj; a Guest's poing_obj is its own local fist, so mirror the prop there. */
-static bool s_fist_prop_shown = false;
-
 static void coop_client_dark_fist_prop_tick(void) {
     if (!coop_is_client() || poing_obj == NULL || corde_dark_obj_id == -1 || level.objects == NULL) {
-        s_fist_prop_shown = false;
+        g_coop.fist_prop_shown = false;
         return;
     }
     if (RayEvts.poing) {
-        if (s_fist_prop_shown) {
+        if (g_coop.fist_prop_shown) {
             /* Electoons handed the fist back (ToonDonnePoing): a golden fist from now on */
-            s_fist_prop_shown = false;
-            DO_NOVA(poing_obj);
+            g_coop.fist_prop_shown = false;
             poing_obj->init_sub_etat = 8;
             poing_obj->is_active = false;
             poing_obj->flags.alive = false;
@@ -1486,7 +1469,7 @@ static void coop_client_dark_fist_prop_tick(void) {
     if (!found) {
         const obj_t* rope = &level.objects[corde_dark_obj_id];
         if (!rope->is_active) {
-            s_fist_prop_shown = false;
+            g_coop.fist_prop_shown = false;
             return;
         }
         px = (s16)(rope->x + rope->offset_bx - poing_obj->offset_bx);
@@ -1502,17 +1485,15 @@ static void coop_client_dark_fist_prop_tick(void) {
     }
     poing_obj->is_active = true;
     poing_obj->flags.alive = true;
-    s_fist_prop_shown = true;
+    g_coop.fist_prop_shown = true;
 }
 
 /* Mr Dark's phase 2 taunt ("You're doomed, Rayman"): DO_DARK_PHASE2_COMMAND runs only on the
    Host and shows it while Mr Dark is in 0/33. His state is wire-synced, so replay the same text
    pass on the Guest. */
-static bool s_dark2_text_on = false;
-
 static void coop_client_dark2_text_tick(void) {
     if (!coop_is_client() || level.objects == NULL) {
-        s_dark2_text_on = false;
+        g_coop.dark2_text_on = false;
         return;
     }
     bool taunting = false;
@@ -1524,14 +1505,14 @@ static void coop_client_dark2_text_tick(void) {
         }
     }
     if (!taunting) {
-        if (s_dark2_text_on) {
-            s_dark2_text_on = false;
+        if (g_coop.dark2_text_on) {
+            g_coop.dark2_text_on = false;
             TextDark2_Affiche = false;
         }
         return;
     }
-    if (!s_dark2_text_on) {
-        s_dark2_text_on = true;
+    if (!g_coop.dark2_text_on) {
+        g_coop.dark2_text_on = true;
         num_dark2_phrase = 0;
         TextDark2_Affiche = true;
     }
@@ -1564,9 +1545,6 @@ static void coop_client_dark2_text_tick(void) {
    while it fights, i.e. while its param is 2 (DARK_phase3). param is wire-synced, so mirror the
    flag on the Guest from it. Spaxkito (third boss) also shrinks every player while it
    fights; the engine's own shrink can hit a pushed teammate instead of the Host. */
-static s16 s_dark_boss_param[3] = { -1, -1, -1 };
-static s8 s_dark_tiny_pending = 0;
-
 static void coop_dark_boss_tick(void) {
     if (level.objects == NULL) return;
     const s16 ids[3] = { stosko_obj_id, moskitomama_droite_obj_id, moskitosaxo_obj_id };
@@ -1574,27 +1552,31 @@ static void coop_dark_boss_tick(void) {
         if (ids[i] < 0 || ids[i] >= level.nb_objects) continue;
         const obj_t* boss = &level.objects[ids[i]];
         s16 fighting = (boss->param == 2 && boss->flags.alive) ? 1 : 0;
-        if (fighting == s_dark_boss_param[i]) continue;
+        if (fighting == g_coop.dark_boss_param[i]) continue;
         if (coop_is_client()) {
             if (fighting) {
                 flags[boss->type] |= flags0_0x80_boss;
-            } else if (s_dark_boss_param[i] == 1) {
+                g_coop.dark_boss_flag_types[i] = (int16_t)boss->type;
+            } else if (g_coop.dark_boss_param[i] == 1) {
                 flags[boss->type] &= ~flags0_0x80_boss;
+                g_coop.dark_boss_flag_types[i] = -1;
             }
         }
-        if (i == 2u && (fighting || s_dark_boss_param[i] == 1)) {
+        if (i == 2u && (fighting || g_coop.dark_boss_param[i] == 1)) {
             /* allocateMOSKITOSAXO / goto_phase5 skip their shrink and grow in co-op */
-            s_dark_tiny_pending = fighting ? 1 : -1;
+            g_coop.dark_tiny_pending = fighting ? 1 : -1;
         }
-        s_dark_boss_param[i] = fighting;
+        g_coop.dark_boss_param[i] = fighting;
     }
-    if (s_dark_tiny_pending != 0 && g_coop.local_lifecycle == COOP_LIFE_ALIVE &&
+    if (g_coop.dark_tiny_pending != 0 && g_coop.local_lifecycle == COOP_LIFE_ALIVE &&
         ray.flags.alive && ray_mode != 3) {
-        if ((s_dark_tiny_pending > 0) != (RayEvts.tiny != 0)) {
-            DO_NOVA(&ray);
+        if ((g_coop.dark_tiny_pending > 0) != (RayEvts.tiny != 0)) {
+            if (!coop_is_client()) {
+                DO_NOVA(&ray);
+            }
             RAY_DEMIRAY();
         }
-        s_dark_tiny_pending = 0;
+        g_coop.dark_tiny_pending = 0;
     }
 }
 
@@ -1750,7 +1732,7 @@ static void host_handle_guest_ray_coll(uint8_t slot, const coop_client_event_t* 
                    the win pose (3/23, 3/7) only let it run on, or the reset below restarts the
                    win animation every event and the level never ends. */
                 if (coop_ray_in_win_pose()) {
-                    s_guest_exit_pending = true;
+                    g_coop.guest_exit_pending = true;
                     return;
                 }
                 /* Ensure signpost triggers reliably even if host is mid-air, hurt, or bubbled
@@ -1764,7 +1746,7 @@ static void host_handle_guest_ray_coll(uint8_t slot, const coop_client_event_t* 
                 }
                 ray.iframes_timer = -1;
                 ObjectsFonctions[type].rayman_collision(obj);
-                s_guest_exit_pending = coop_ray_in_win_pose();
+                g_coop.guest_exit_pending = coop_ray_in_win_pose();
             }
             return;
         }
@@ -1970,6 +1952,23 @@ static void host_handle_hello(const coop_addr_t* src, const uint8_t* payload, si
         if (n > 0u) {
             (void)coop_net_send_reliable(&g_coop.udp, &peer->addr, &peer->rel,
                                          COOP_MSG_WELCOME, 0u, buf, n, now);
+        }
+        /* Send already-landed Mr. Dark curses to late-joining Guests */
+        if (!dans_la_map_monde && g_coop.dark_curse_count > 0u) {
+            for (u8 i = 0u; i < g_coop.dark_curse_count; ++i) {
+                coop_host_event_t cev;
+                memset(&cev, 0, sizeof(cev));
+                cev.kind = COOP_HEVT_DARK_CURSE;
+                cev.arg_u8 = (uint8_t)g_coop.dark_curses[i].type;
+                cev.epoch = g_coop.world_epoch;
+                cev.a = g_coop.dark_curses[i].x;
+                cev.b = g_coop.dark_curses[i].y;
+                size_t cn = coop_encode_host_event(&cev, buf, sizeof(buf));
+                if (cn > 0u) {
+                    (void)coop_net_send_reliable(&g_coop.udp, &peer->addr, &peer->rel,
+                                                 COOP_MSG_HOST_EVENT, 0u, buf, cn, now);
+                }
+            }
         }
     } else {
         wel.accepted = 0u;
@@ -2412,6 +2411,11 @@ static void client_handle_host_event(const coop_host_event_t* ev) {
         case COOP_HEVT_BOSS_VICTORY:
             coop_unpack_fin_boss_mask(ev->mask);
             fin_boss = 1;
+            break;
+        case COOP_HEVT_DARK_CURSE:
+            if (ev->epoch == 0u || ev->epoch == g_coop.world_epoch) {
+                coop_record_landed_curse((int16_t)ev->arg_u8, ev->a, ev->b);
+            }
             break;
         case COOP_HEVT_SFX:
             PlaySnd(ev->a, ev->b);
@@ -2857,9 +2861,9 @@ void coop_post_tick(void) {
     /* Guest-triggered level exit: vanilla re-runs TEST_SIGNPOST() each frame while Rayman touches
        the sign (or from DO_MOTEUR_GELE when gele == 2). Host's Rayman is not at the sign, and in
        W6 gele stays 0, so drive the win pose to its end-of-animation level change here. */
-    if (s_guest_exit_pending) {
+    if (g_coop.guest_exit_pending) {
         if (!coop_is_host() || new_level || !coop_ray_in_win_pose()) {
-            s_guest_exit_pending = false;
+            g_coop.guest_exit_pending = false;
         } else if (gele == 0) {
             TEST_SIGNPOST();
         }
@@ -2898,18 +2902,18 @@ void coop_on_level_init(bool new_lvl) {
     if (!coop_is_active()) return;
     coop_render_capture_level_palette();
     coop_bubble_on_level_init();
-    s_spawn_valid = false;
-    s_br_armed = false;
-    s_br_triggered = false;
-    s_curse_count = 0u;
-    s_curse_head_type = -1;
-    s_curse_gone_ticks = 0u;
-    s_force_run_cursed = false;
-    s_fist_prop_shown = false;
-    s_dark_boss_param[0] = s_dark_boss_param[1] = s_dark_boss_param[2] = -1;
-    s_dark2_text_on = false;
-    s_dark_tiny_pending = 0;
-    s_dbg_force_run = s_dbg_reverse = 0xFFu;
+    coop_clear_dark_boss_flags();
+    if (g_coop.dark2_text_on) {
+        TextDark2_Affiche = false;
+    }
+    g_coop.spawn_valid = false;
+    g_coop.br_armed = false;
+    g_coop.br_triggered = false;
+    g_coop.dark_curse_count = 0u;
+    g_coop.force_run_cursed = false;
+    g_coop.fist_prop_shown = false;
+    g_coop.dark2_text_on = false;
+    g_coop.dark_tiny_pending = 0;
     memset(g_coop.last_sent_valid, 0, sizeof(g_coop.last_sent_valid));
     memset(g_coop.client_obj_synced, 0, sizeof(g_coop.client_obj_synced));
     memset(g_coop.rider_owner, -1, sizeof(g_coop.rider_owner));

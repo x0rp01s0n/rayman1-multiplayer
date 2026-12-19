@@ -86,7 +86,7 @@ index b370a94..a1820db 100644
      for (s16 i = 0; i < actobj.num_active_objects; ++i) {
          obj_t* obj = &level.objects[actobj.objects[i]];
 diff --git a/src/cheat.c b/src/cheat.c
-index 771c0f5..d0ba374 100644
+index 771c0f5..c66c1f5 100644
 --- a/src/cheat.c
 +++ b/src/cheat.c
 @@ -117,6 +117,8 @@ void PC_init_cheats(void) {
@@ -113,7 +113,7 @@ index 771c0f5..d0ba374 100644
      }
      need_check_cheats = false;
 -    if (!RaymanDansUneMapDuJeu || num_world == world_6_cake || JeuCracker || ray_mode == MODE_5_CASSE_BRIQUE) {
-+    /* Vanilla blocks in-level cheats in Candy Chateau; co-op allows them there. */
++    /* Vanilla blocks in-level cheats in Candy Chateau; co-op allows them there (#36). */
 +    if (!RaymanDansUneMapDuJeu || (num_world == world_6_cake && !coop_is_active()) || JeuCracker ||
 +        ray_mode == MODE_5_CASSE_BRIQUE) {
          return;
@@ -170,7 +170,7 @@ index 771c0f5..d0ba374 100644
          }
      }
 diff --git a/src/collision.c b/src/collision.c
-index 9420595..6546088 100644
+index 9420595..821edec 100644
 --- a/src/collision.c
 +++ b/src/collision.c
 @@ -1065,6 +1065,9 @@ void DO_POING_COLLISION(void) {
@@ -210,7 +210,7 @@ index 9420595..6546088 100644
          }
  
 +        /* Co-op: an Anti-Rayman that is not visible yet (display_prio 0, still waiting for the
-+           ray stack to fill at its spawn spot) must not hurt its player */
++           ray stack to fill at its spawn spot) must not hurt its player (#35) */
 +        if (obj->type == TYPE_204_BLACK_RAY && obj->display_prio == 0 && coop_is_active()) {
 +            continue;
 +        }
@@ -262,9 +262,9 @@ index 9420595..6546088 100644
  }
  
 +/* Co-op deaths end in a bubble, not a level restart, so Mr Dark never respawns the
-+   Anti-Rayman: vanish and restart this player's chase from the revive spot instead */
++   Anti-Rayman: vanish and restart this player's chase from the revive spot instead (#40) */
 +static void coop_restart_black_ray_chase(obj_t* br_obj) {
-+    if (br_obj->display_prio != 0) {
++    if (br_obj->display_prio != 0 && !coop_is_client()) {
 +        DO_NOVA(br_obj);
 +    }
 +    br_obj->display_prio = 0;
@@ -310,7 +310,7 @@ index 9420595..6546088 100644
          po_obj->y = (ray.offset_by + ray.y) - po_obj->offset_by - po_y;
 -        if ((ray.main_etat == 3 && ((sub_etat = ray.sub_etat, sub_etat == 23) || sub_etat == 22)) || !RAY_DEAD()) {
 +        /* Co-op: drowning (3/22) ends in a bubble, so keep the pan under Rayman exactly like a
-+           fall into the void instead of dropping it to slide away. */
++           fall into the void instead of dropping it to slide away (#32). */
 +        if ((ray.main_etat == 3 && ((sub_etat = ray.sub_etat, sub_etat == 23) ||
 +                                    (sub_etat == 22 && !coop_bubble_will_catch_death()))) ||
 +            !RAY_DEAD()) {
@@ -318,7 +318,7 @@ index 9420595..6546088 100644
              ray_on_poelle = false;
          }
 diff --git a/src/dark.c b/src/dark.c
-index 947bfd7..8d57c3e 100644
+index 947bfd7..8fc3394 100644
 --- a/src/dark.c
 +++ b/src/dark.c
 @@ -370,7 +370,15 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
@@ -328,7 +328,7 @@ index 947bfd7..8d57c3e 100644
 -            if (ds_obj->iframes_timer == 1) {
 +            if (ds_obj->iframes_timer == 1 && coop_is_active()) {
 +                /* Co-op: the spell only arms the Anti-Rayman; each player spawns their own once
-+                   they enter Mr Dark's zone themselves (coop_black_ray_trigger_tick) */
++                   they enter Mr Dark's zone themselves (coop_black_ray_trigger_tick, #41) */
 +                ds_obj->iframes_timer = 0;
 +                if (!br_obj->flags.alive) {
 +                    br_obj->init_x = ray.x;
@@ -338,42 +338,51 @@ index 947bfd7..8d57c3e 100644
                  ds_obj->iframes_timer = 0;
                  br_obj->hit_points = 0xFE;
                  br_obj->flags.flip_x = 0;
-@@ -406,6 +414,13 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
+@@ -406,6 +414,16 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
          }
  
          dist = Abs(diff_x) + Abs(diff_y);
 +        if (coop_is_host() && ds_obj->sub_etat <= 3 && dist < 24) {
 +            /* Co-op: the curse homes onto the nearest player (target pushed into ray). Consume it
-+               once it reaches a Guest too, or it hovers on them forever; the curse itself is
-+               applied per player by coop_dark_curse_tick */
++               once it reaches a Guest too, or it hovers on them forever; broadcast the landed
++               curse so every player applies it once at that spot (#45). */
 +            ds_obj->hit_points = 0;
++            coop_host_record_dark_curse(ds_obj->sub_etat,
++                                        (s16)(ds_obj->x + ds_obj->offset_bx),
++                                        (s16)(ds_obj->y + ds_obj->offset_by));
 +            return;
 +        }
          if (dist > 0) {
              diff_x = ashl16(diff_x, 4) / dist;
              diff_y = ashl16(diff_y, 4) / dist;
-@@ -425,28 +440,41 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
+@@ -425,28 +443,51 @@ void DO_DARK_SORT_COMMAND(obj_t* ds_obj) {
      }
  }
  
 +/* Curse effect of a Mr Dark spell, split out of DO_DARK_SORT_COLLISION so co-op can curse each
-+   Guest's own Rayman too (coop_dark_curse_tick) */
++   Guest's own Rayman too (coop_dark_curse_tick, #42) */
 +void DARK_SORT_CURSE_RAY(s16 sub_etat) {
 +    switch (sub_etat) {
 +        case 0:
 +            RayEvts.force_run = 1;
 +            break;
 +        case 1:
-+            DO_NOVA(&ray);
++            if (!coop_is_client()) {
++                DO_NOVA(&ray);
++            }
 +            RayEvts.reverse = 0;
 +            RAY_REVERSE_COMMANDS();
 +            break;
 +        case 2:
-+            DO_NOVA(&ray);
++            if (!coop_is_client()) {
++                DO_NOVA(&ray);
++            }
 +            RAY_DEMIRAY();
 +            break;
 +        case 3:
-+            DO_NOVA(&ray);
++            if (!coop_is_client()) {
++                DO_NOVA(&ray);
++            }
 +            RayEvts.poing = false;
 +            break;
 +    }
@@ -383,7 +392,7 @@ index 947bfd7..8d57c3e 100644
  void DO_DARK_SORT_COLLISION(obj_t* obj) {
      // NOTE(Falcury): the PS1 and PC versions seem functionally identical.
 +    /* Co-op: only the Host consumes a curse; a Guest touching the Host-driven head must not
-+       hide it locally, or its landing spot is recorded twice and the curse hits again */
++       hide it locally, or its landing spot is recorded twice and the curse hits again (#47) */
 +    if (coop_is_client()) {
 +        return;
 +    }
@@ -408,10 +417,14 @@ index 947bfd7..8d57c3e 100644
 -                break;
 +        if (!coop_is_active()) {
 +            DARK_SORT_CURSE_RAY(obj->sub_etat);
++        } else if (coop_is_host() && obj->sub_etat <= 3) {
++            coop_host_record_dark_curse(obj->sub_etat,
++                                        (s16)(obj->x + obj->offset_bx),
++                                        (s16)(obj->y + obj->offset_by));
          }
      }
  }
-@@ -516,8 +544,12 @@ void DoAnnuleDarkSortRaymanCollision(obj_t* obj) {
+@@ -516,8 +557,12 @@ void DoAnnuleDarkSortRaymanCollision(obj_t* obj) {
      // NOTE(Falcury): PS1 implementation is located in DO_COLLISIONS(). Seems to be functionally identical.
      if (RayEvts.tiny || RayEvts.force_run != 0 || RayEvts.reverse != 0) {
          DO_NOVA(&ray);
@@ -425,18 +438,18 @@ index 947bfd7..8d57c3e 100644
          if (RayEvts.reverse != 0)
              RAY_REVERSE_COMMANDS();
          if (RayEvts.tiny)
-@@ -660,7 +692,8 @@ void goto_phase5(obj_t* obj) {
+@@ -660,7 +705,8 @@ void goto_phase5(obj_t* obj) {
      init_corde(obj);
      corde_en_haut(false);
  
 -    if (RayEvts.tiny) {
-+    /* Co-op: coop_dark_boss_tick grows each player back once Spaxkito is gone */
++    /* Co-op: coop_dark_boss_tick grows each player back once Spaxkito is gone (#53) */
 +    if (RayEvts.tiny && !coop_is_active()) {
          DO_NOVA(&ray);
          RAY_DEMIRAY();
      }
 diff --git a/src/display.c b/src/display.c
-index c67ac78..6c24185 100644
+index c67ac78..672dfac 100644
 --- a/src/display.c
 +++ b/src/display.c
 @@ -19,6 +19,9 @@ s16 display_inter_anim(u32 a1) {
@@ -544,7 +557,7 @@ index c67ac78..6c24185 100644
          --loop_timing;
      }
  
-+    /* The ending's Protoon screen runs on every player's own clock */
++    /* The ending's Protoon screen runs on every player's own clock (#54) */
 +    if (coop_is_client() && !You_Win) {
 +        uint8_t target = coop_client_vignette_page();
 +        if (target >= 10u || !coop_client_is_vignette_active()) {
@@ -616,7 +629,7 @@ index 82a2a55..2572a41 100644
      game->draw_buffer.memory = saved_memory;
  
 diff --git a/src/hybrid.c b/src/hybrid.c
-index 84af3dc..ef33d13 100644
+index 84af3dc..58b278f 100644
 --- a/src/hybrid.c
 +++ b/src/hybrid.c
 @@ -58,7 +58,8 @@ void allocateMOSKITOMAMA(void) {
@@ -624,7 +637,7 @@ index 84af3dc..ef33d13 100644
  void allocateMOSKITOSAXO(void) {
      obj_t* obj = &level.objects[moskitosaxo_obj_id];
 -    if (!RayEvts.tiny) {
-+    /* Co-op: may run with a teammate pushed into ray; coop_dark_boss_tick shrinks each player */
++    /* Co-op: may run with a teammate pushed into ray; coop_dark_boss_tick shrinks each player (#53) */
 +    if (!RayEvts.tiny && !coop_is_active()) {
          DO_NOVA(&ray);
          RAY_DEMIRAY();
@@ -748,7 +761,7 @@ index e5385cc..878aacf 100644
      bool need_scroll_ymap = true;
      s32 delta_pos_x = 0;
 diff --git a/src/linux_main.c b/src/linux_main.c
-index 074917e..16e0833 100644
+index 074917e..ca92b36 100644
 --- a/src/linux_main.c
 +++ b/src/linux_main.c
 @@ -84,6 +84,18 @@ bool process_input(SDL_Window* window) {
@@ -775,7 +788,7 @@ index 074917e..16e0833 100644
  //        window_flags |= SDL_WINDOW_MAXIMIZED;
  //    }
 -    SDL_Window* window = SDL_CreateWindow("Rayverse", 
-+    SDL_Window* window = SDL_CreateWindow("Rayman 1 Co-op",
++    SDL_Window* window = SDL_CreateWindow("Rayman 1 Co-op", 
                                            SDL_WINDOWPOS_CENTERED, 
                                            SDL_WINDOWPOS_CENTERED,
                                            desired_window_width, 
@@ -1372,7 +1385,7 @@ index e59db11..8cf145f 100644
      } else {
          raytmp = rms;
 diff --git a/src/objinit.c b/src/objinit.c
-index d52c061..2592abb 100644
+index d52c061..8a1b2ac 100644
 --- a/src/objinit.c
 +++ b/src/objinit.c
 @@ -515,6 +515,11 @@ void init_struct_level(void) {
@@ -1380,7 +1393,7 @@ index d52c061..2592abb 100644
  //5F2D4
  void INIT_OBJECTS(u8 a1) {
 +    /* Co-op level changes can arrive while Rayman still rides the frying pan (host-driven exit,
-+       bubble with pan): give the real abilities back before dropping the pan state. */
++       bubble with pan): give the real abilities back before dropping the pan state (#37). */
 +    if (coop_is_active() && ray_on_poelle) {
 +        RayEvts = SauveRayEvts;
 +    }
@@ -1631,7 +1644,7 @@ index 1e009a5..25e2897 100644
  void DoAnnuleDarkSortRaymanCollision(obj_t* obj);
  void corde_en_bas(void);
 diff --git a/src/ray.c b/src/ray.c
-index be04edc..d99a4ab 100644
+index be04edc..c42af2f 100644
 --- a/src/ray.c
 +++ b/src/ray.c
 @@ -108,6 +108,10 @@ void rayMayLandOnAnObject(u8* param_1, s16 obj_id) {
@@ -1679,7 +1692,7 @@ index be04edc..d99a4ab 100644
 +                    } else if (cur_obj->type == TYPE_BOUEE_JOE) {
 +                        /* Per-player Joe buoy: nothing to trigger on Host */
 +                    } else if (cur_obj->type == TYPE_UFO_IDC) {
-+                        /* Per-player flying saucer once the plug is in */
++                        /* Per-player flying saucer once the plug is in (#27) */
 +                        if (finBosslevel.helped_joe_2)
 +                            START_UFO(cur_obj);
 +                    } else {
@@ -1692,7 +1705,7 @@ index be04edc..d99a4ab 100644
 +                        ray.follow_id = -1;
 +                        ray.speed_x = 1;
 +                        /* Already riding (e.g. re-landing after a bubble revive): RayEvts is the
-+                           restricted pan set, so keep the real abilities saved. */
++                           restricted pan set, so keep the real abilities saved (#37). */
 +                        if (!ray_on_poelle) {
 +                            SauveRayEvts = RayEvts;
 +                        }
@@ -1709,7 +1722,7 @@ index be04edc..d99a4ab 100644
                      case TYPE_POELLE:
                          if (!(cur_obj->main_etat == 0 && cur_obj->sub_etat == 1)) {
 +                            /* Co-op: re-landing while already riding must not overwrite the
-+                               saved real abilities with the restricted pan set. */
++                               saved real abilities with the restricted pan set (#37). */
 +                            bool keep_saved_evts = coop_is_active() && ray_on_poelle;
                              set_main_and_sub_etat(cur_obj, 0, 1);
                              cur_obj->flags.follow_enabled = 0;
@@ -1759,7 +1772,7 @@ index be04edc..d99a4ab 100644
      ray_se_noie = true;
 -    allocate_splash(&ray);
 +    if (!coop_is_client()) {
-+        allocate_splash(&ray); /* Client: Host spawns the synced splash from our pose */
++        allocate_splash(&ray); /* Client: Host spawns the synced splash from our pose (#25) */
 +    }
      terminateFistWhenRayDies();
      start_cd_perdu();
@@ -1996,18 +2009,9 @@ index 2cad9b2..eded053 100644
  } active_objects_t;
  
 diff --git a/src/win32_main.c b/src/win32_main.c
-index 2bcc1ba..a5e9cd6 100644
+index 2bcc1ba..813a082 100644
 --- a/src/win32_main.c
 +++ b/src/win32_main.c
-@@ -11,7 +11,7 @@ float get_seconds_elapsed(s64 start, s64 end) {
- }
- 
- void message_box(const char* message) {
--	MessageBoxA(global_app_state.win32.window, message, "Rayverse", MB_ICONERROR);
-+	MessageBoxA(global_app_state.win32.window, message, "Rayman 1 Co-op", MB_ICONERROR);
- }
- 
- WINDOWPLACEMENT window_position = { sizeof(window_position) };
 @@ -145,10 +145,18 @@ LRESULT CALLBACK win32_main_window_callback(HWND window, UINT message, WPARAM wp
      } break;
      case WM_ERASEBKGND:
@@ -2061,15 +2065,6 @@ index 2bcc1ba..a5e9cd6 100644
  	window_class.lpfnWndProc = win32_main_window_callback;
  	window_class.hInstance = app_state->win32.instance;
  	window_class.lpszClassName = "Rayverse";
-@@ -325,7 +346,7 @@ int main(int argc, char** argv) {
- 	int initial_width = desired_window_rect.right - desired_window_rect.left;
- 	int initial_height = desired_window_rect.bottom - desired_window_rect.top;
- 
--	app_state->win32.window = CreateWindowEx(0, window_class.lpszClassName, "Rayverse", window_style, 0, 0, 
-+	app_state->win32.window = CreateWindowEx(0, window_class.lpszClassName, "Rayman 1 Co-op", window_style, 0, 0,
- 		initial_width, initial_height, NULL, NULL, app_state->win32.instance, 0);
- 
- 	if (!app_state->win32.window) {
 @@ -389,11 +410,16 @@ int main(int argc, char** argv) {
  	app_state->flip_clock = get_clock();
  

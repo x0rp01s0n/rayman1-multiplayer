@@ -21,6 +21,15 @@ typedef struct coop_peer_conn_t {
 /* W5:L10 Mr. Skops chase: vanilla hurts any Rayman right of Skops' centre every frame. */
 obj_t* coop_skops_chase_obj(void);
 
+#define COOP_MAX_LANDED_CURSES 8u
+
+typedef struct coop_landed_curse_t {
+    int16_t type;
+    int16_t x;
+    int16_t y;
+    bool applied;
+} coop_landed_curse_t;
+
 typedef struct coop_remote_sfx_state_t {
     bool initialized;
     uint8_t main_etat;
@@ -119,6 +128,21 @@ typedef struct coop_state_t {
 
     /* Per-slot remote player SFX transition tracker */
     coop_remote_sfx_state_t remote_sfx[COOP_MAX_PLAYERS];
+
+    /* Level/session state previously stored in file-scope statics */
+    bool guest_exit_pending;
+    bool spawn_valid;
+    int16_t spawn_x;
+    bool br_armed;
+    bool br_triggered;
+    coop_landed_curse_t dark_curses[COOP_MAX_LANDED_CURSES];
+    uint8_t dark_curse_count;
+    bool force_run_cursed;
+    bool fist_prop_shown;
+    bool dark2_text_on;
+    int16_t dark_boss_param[3];
+    int16_t dark_boss_flag_types[3];
+    int8_t dark_tiny_pending;
 } coop_state_t;
 
 extern coop_state_t g_coop;
