@@ -144,13 +144,26 @@ def account_id(target):
     return value
 
 
-def install(game, progress=lambda done, total: None, shortcuts=True):
-    """Copy the game files and the co-op build, then add a shortcut. Returns the launch command."""
+def existing_install():
+    """Return data_dir() if it already holds valid Rayman Forever game files, else None."""
     target = data_dir()
-    files = list(game_files(game))
+    if not target.is_dir():
+        return None
+    try:
+        found = find_game(target)
+        return target if found.resolve() == target.resolve() else None
+    except (OSError, ValueError):
+        return None
+
+
+def install(game=None, progress=lambda done, total: None, shortcuts=True):
+    """Copy the game files (unless updating in place) and the co-op build, then add a shortcut."""
+    target = data_dir()
     binary = payload_dir() / BINARY
     if not binary.is_file():
         raise ValueError(f"The co-op build is missing from this setup ({binary}).")
+    copy_game = game is not None and Path(game).resolve() != target.resolve()
+    files = list(game_files(game)) if copy_game else []
     target.mkdir(parents=True, exist_ok=True)
     for done, (source, relative) in enumerate(files):
         destination = target / relative
@@ -199,7 +212,10 @@ def install(game, progress=lambda done, total: None, shortcuts=True):
         with contextlib.suppress(OSError):
             (target / OLD_BINARY).unlink()
 
-    shutil.copyfile(binary, installed)
+    try:
+        shutil.copyfile(binary, installed)
+    except PermissionError as error:
+        raise ValueError("Could not replace the game binary — please close Rayman 1 Co-op first and try again.") from error
     if sys.platform == "win32" and icons.get("ico"):
         try:
             embed_windows_icon(installed, icons["ico"])
@@ -312,7 +328,7 @@ def gui():
     window.geometry("520x360")
     window.resizable(False, False)
     events = queue.Queue()
-    state = {"source": None, "command": None, "busy": False}
+    state = {"source": None, "command": None, "busy": False, "is_update": False}
 
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill="both", expand=True)
@@ -354,12 +370,14 @@ def gui():
                 message = "Found your game files. Ready to install."
         except (OSError, ValueError) as error:
             state["source"] = None
+            state["is_update"] = False
             status.config(text=str(error), foreground="#b00020")
-            install_button.config(state="disabled")
+            install_button.config(text="Install", state="disabled")
             return
+        state["is_update"] = False
         drop.config(text=str(state["source"]))
         status.config(text=message, foreground="")
-        install_button.config(state="normal")
+        install_button.config(text="Install", state="normal")
 
     def browse_folder():
         path = filedialog.askdirectory(title="Choose your Rayman Forever folder", mustexist=True)
@@ -377,11 +395,15 @@ def gui():
         for button in (install_button, folder_button, installer_button):
             button.config(state="disabled" if busy else "normal")
 
-    def worker(source):
+    def worker(source, is_update):
         try:
-            with game_source(source, status=lambda text: events.put(("status", text))) as game:
-                events.put(("status", "Installing..."))
-                command, target = install(game, progress=lambda done, total: events.put(("progress", done, total)))
+            if is_update:
+                events.put(("status", "Updating..."))
+                command, target = install(None, progress=lambda done, total: events.put(("progress", done, total)))
+            else:
+                with game_source(source, status=lambda text: events.put(("status", text))) as game:
+                    events.put(("status", "Installing..."))
+                    command, target = install(game, progress=lambda done, total: events.put(("progress", done, total)))
             events.put(("done", command, target))
         except Exception as error:
             events.put(("error", str(error)))
@@ -389,8 +411,8 @@ def gui():
     def start_install():
         set_busy(True)
         bar.pack(fill="x")
-        status.config(text="Installing...", foreground="")
-        threading.Thread(target=worker, args=(state["source"],), daemon=True).start()
+        status.config(text="Updating..." if state["is_update"] else "Installing...", foreground="")
+        threading.Thread(target=worker, args=(state["source"], state["is_update"]), daemon=True).start()
 
     def poll():
         while not events.empty():
@@ -401,12 +423,14 @@ def gui():
                 bar.config(maximum=event[2], value=event[1])
             elif event[0] == "done":
                 state["command"] = event[1:]
-                status.config(text="Done. " + where_to_find_it())
+                prefix = "Updated. " if state["is_update"] else "Done. "
+                status.config(text=prefix + where_to_find_it())
                 install_button.pack_forget()
                 choosers.pack_forget()
                 play_button.pack(side="right")
             else:
-                status.config(text="Install failed: " + event[1], foreground="#b00020")
+                verb = "Update failed: " if state["is_update"] else "Install failed: "
+                status.config(text=verb + event[1], foreground="#b00020")
                 set_busy(False)
         window.after(100, poll)
 
@@ -421,6 +445,14 @@ def gui():
     if DND_FILES:
         drop.drop_target_register(DND_FILES)
         drop.dnd_bind("<<Drop>>", lambda event: choose(window.tk.splitlist(event.data)[0]))
+    existing = existing_install()
+    if existing is not None:
+        state["source"] = existing
+        state["is_update"] = True
+        drop.config(text=f"Existing installation found:\n{existing}\n"
+                         "(Drop a folder or GOG installer here to replace game files)")
+        status.config(text="Ready to update. Your saves and settings will be kept.")
+        install_button.config(text="Update", state="normal")
     poll()
     window.mainloop()
 
@@ -428,9 +460,21 @@ def gui():
 def main():
     parser = argparse.ArgumentParser(description=f"Install {NAME} from your Rayman Forever folder or GOG installer.")
     parser.add_argument("--game", help="Rayman Forever folder or GOG installer; without it the setup window opens")
+    parser.add_argument("--update", action="store_true", help="update an existing installation without recopying game files")
     parser.add_argument("--no-shortcuts", action="store_true", help="don't add menu or desktop shortcuts")
     parser.add_argument("--play", action="store_true", help="start the game after installing")
     args = parser.parse_args()
+    if args.update:
+        if existing_install() is None:
+            parser.exit(1, "setup: no existing installation found to update.\n")
+        try:
+            command, target = install(None, shortcuts=not args.no_shortcuts)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"setup: {error}\n")
+        print(f"updated {target}")
+        if args.play:
+            play(command, target)
+        return
     if not args.game:
         gui()
         return
