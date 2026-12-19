@@ -646,6 +646,20 @@ void coop_host_return_to_map(void) {
     new_level = 1;
 }
 
+void coop_host_on_inter_anim_start(void) {
+    if (!coop_is_host()) return;
+    if (new_world == 1) {
+        coop_host_return_to_map();
+    } else if (new_level == 1) {
+        int16_t tw = num_world_choice > 0 ? num_world_choice : num_world;
+        int16_t tl = num_level_choice > 0 ? num_level_choice : num_level;
+        g_coop.world_epoch++;
+        g_coop.announced_world = tw;
+        g_coop.announced_level = tl;
+        coop_host_broadcast_level_change(tw, tl, (uint8_t)departlevel, (uint8_t)bonus_map);
+    }
+}
+
 /* --- Object Wire Snapshot Packing & Unpacking --- */
 
 static void pack_obj_to_wire(const obj_t* o, coop_obj_wire_t* w) {

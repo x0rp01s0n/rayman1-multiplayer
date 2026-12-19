@@ -449,10 +449,20 @@ index 947bfd7..8fc3394 100644
          RAY_DEMIRAY();
      }
 diff --git a/src/display.c b/src/display.c
-index c67ac78..672dfac 100644
+index c67ac78..3c2f48b 100644
 --- a/src/display.c
 +++ b/src/display.c
-@@ -19,6 +19,9 @@ s16 display_inter_anim(u32 a1) {
+@@ -1,6 +1,9 @@
+ 
+ //34108
+ s16 display_inter_anim(u32 a1) {
++    if (coop_is_active()) {
++        coop_pump_idle();
++    }
+     horloges(1);
+     CLRSCR();
+     readinput();
+@@ -19,6 +22,9 @@ s16 display_inter_anim(u32 a1) {
  //34174
  s16 continue_fonction(u32 a1) {
      (void)a1;
@@ -462,7 +472,7 @@ index c67ac78..672dfac 100644
      CLRSCR();
      DISPLAY_FOND_CONTINUE();
      DISPLAY_CONTINUE_SPR();
-@@ -32,20 +35,31 @@ s16 continue_fonction(u32 a1) {
+@@ -32,20 +38,31 @@ s16 continue_fonction(u32 a1) {
  void DO_CONTINUE(void) {
      if (status_bar.lives == 0 && fin_du_jeu == 1 && !fin_dark) {
          block_free(main_mem_level);
@@ -495,7 +505,7 @@ index c67ac78..672dfac 100644
      }
  }
  
-@@ -401,7 +415,13 @@ s16 WORLD_CHOICE(u32 a1) {
+@@ -401,7 +418,13 @@ s16 WORLD_CHOICE(u32 a1) {
          next_clock_target = refresh_wait_ticks + a1;
      }
  
@@ -510,7 +520,7 @@ index c67ac78..672dfac 100644
      DO_CHEMIN();
  
      let_shadow = 0;
-@@ -420,9 +440,19 @@ s16 WORLD_CHOICE(u32 a1) {
+@@ -420,9 +443,19 @@ s16 WORLD_CHOICE(u32 a1) {
      draw_buffer = DrawBufferNormal;
  
      DISPLAY_STAGE_NAMES();
@@ -532,7 +542,7 @@ index c67ac78..672dfac 100644
      if (PROC_EXIT) {
          PlaySnd_old(77);
      }
-@@ -498,6 +528,9 @@ void DO_WORLD_MAP(void) {
+@@ -498,6 +531,9 @@ void DO_WORLD_MAP(void) {
      if (!get_casse_brique_active() && ALL_WORLD && !ModeDemo) {
          num_level_choice = SELECT_LEVEL(num_level_choice);
      }
@@ -542,7 +552,7 @@ index c67ac78..672dfac 100644
      if (!ModeDemo) {
          PlaySnd_old(69);
          WaitNSynchro(5);
-@@ -517,6 +550,10 @@ void DISPLAY_TXT_VIGNET(void) {
+@@ -517,6 +553,10 @@ void DISPLAY_TXT_VIGNET(void) {
  
  //353C8
  s16 display_vignet_prg(u32 a1) {
@@ -553,7 +563,7 @@ index c67ac78..672dfac 100644
      readinput();
      DISPLAY_FOND3();
      DISPLAY_TXT_VIGNET();
-@@ -526,6 +563,20 @@ s16 display_vignet_prg(u32 a1) {
+@@ -526,6 +566,20 @@ s16 display_vignet_prg(u32 a1) {
          --loop_timing;
      }
  
@@ -574,7 +584,7 @@ index c67ac78..672dfac 100644
      bool unk = ((ValidButPressed() || StartButPressed()) && loop_timing <= 3) || loop_timing <= 0;
      if (unk) {
          if (text_to_display[new_txt_fee + 2].text[0] != '\0') {
-@@ -534,12 +585,22 @@ s16 display_vignet_prg(u32 a1) {
+@@ -534,12 +588,22 @@ s16 display_vignet_prg(u32 a1) {
          } else {
              new_txt_fee = 10;
          }
@@ -597,7 +607,7 @@ index c67ac78..672dfac 100644
      mute_snd();
      ProchainEclair = 1;
      numero_palette_special = 0;
-@@ -577,6 +638,9 @@ void DISPLAY_GAME_VIGNET(void) {
+@@ -577,6 +641,9 @@ void DISPLAY_GAME_VIGNET(void) {
      RESTORE_PLAN3();
      sprite_clipping(xmin, xmax, ymin, ymax);
      INIT_FADE_IN();
@@ -607,7 +617,7 @@ index c67ac78..672dfac 100644
  }
  
  //355BC
-@@ -707,6 +771,7 @@ void DO_VICTOIRE(void) {
+@@ -707,6 +774,7 @@ void DO_VICTOIRE(void) {
          LOAD_VIGNET_GAME(main_mem_level);
          DISPLAY_PROTOON_BACK();
          DISPLAY_CREDITS();
@@ -615,6 +625,14 @@ index c67ac78..672dfac 100644
      }
  
      PROC_EXIT = false;
+@@ -883,6 +951,7 @@ void START_LEVEL_ANIM(void) {
+             EFFACE_VIDEO();
+             stop_cd();
+             INIT_FADE_IN();
++            coop_host_on_inter_anim_start();
+             SYNCHRO_LOOP(display_inter_anim);
+             FIN_LEVEL_ANIM();
+             PROC_EXIT = saved_proc_exit;
 diff --git a/src/engine.c b/src/engine.c
 index 82a2a55..2572a41 100644
 --- a/src/engine.c

@@ -133,6 +133,7 @@ void coop_on_game_won_credits_done(void);
 bool coop_client_is_vignette_active(void);
 uint8_t coop_client_vignette_page(void);
 void coop_host_return_to_map(void);
+void coop_host_on_inter_anim_start(void);
 
 /* Main engine tick & level hooks */
 void coop_pump_idle(void);
