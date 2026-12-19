@@ -2168,6 +2168,8 @@ static void host_poll_network(uint64_t now) {
 
 /* --- Client: Incoming Packet Handler --- */
 
+static void coop_warp_into_locked_arena_if_outside(void);
+
 static void client_apply_world_header(const coop_world_header_t* h) {
     g_coop.latest_header = *h;
     g_coop.has_latest_header = true;
@@ -2219,6 +2221,7 @@ static void client_apply_world_header(const coop_world_header_t* h) {
             if (xmap > scroll_end_x) xmap = scroll_end_x;
             if (ymap < scroll_start_y) ymap = scroll_start_y;
             if (ymap > scroll_end_y) ymap = scroll_end_y;
+            coop_warp_into_locked_arena_if_outside();
         } else if ((h->flags & (COOP_WHDR_WATER_CLAMP | COOP_WHDR_LAVA_CLAMP)) != 0u) {
             scroll_end_y = h->env_scroll_end_y;
         }
@@ -2304,12 +2307,25 @@ static void client_apply_world_header(const coop_world_header_t* h) {
         } else if (RaymanDansUneMapDuJeu && !dans_la_map_monde &&
                    (h->world != (uint16_t)num_world || h->level != (uint16_t)num_level ||
                     h->epoch > g_coop.world_epoch)) {
+            bool entering_bonus = (!bonus_map && (h->flags & COOP_WHDR_BONUS_MAP) != 0u);
+            bool leaving_bonus = (bonus_map && (h->flags & COOP_WHDR_BONUS_MAP) == 0u);
+            if (entering_bonus) {
+                ray_X_main_pos_init = ray.x;
+                ray_Y_main_pos_init = ray.y;
+                xmapsave = xmap;
+                ymapsave = ymap;
+                pal_id_at_wizard = current_pal_id;
+                save_save = save1.is_just_saved;
+            }
             g_coop.pending_world = (int16_t)h->world;
             g_coop.pending_level = (int16_t)h->level;
             g_coop.pending_epoch = h->epoch;
-            g_coop.pending_departlevel = 1u;
+            g_coop.pending_departlevel = leaving_bonus ? 0u : 1u;
             g_coop.pending_bonus_map = (h->flags & COOP_WHDR_BONUS_MAP) ? 1u : 0u;
             g_coop.level_change_pending = true;
+            if (leaving_bonus) {
+                g_coop.late_join_warp_pending = true;
+            }
         } else if (dans_la_map_monde && (h->flags & COOP_WHDR_IN_WORLD_MAP) == 0u && h->world > 0u) {
             g_coop.pending_world = (int16_t)h->world;
             g_coop.pending_level = (int16_t)h->level;
@@ -2350,18 +2366,29 @@ static s16 coop_client_alloc_status_nova(void) {
 
 static void client_handle_host_event(const coop_host_event_t* ev) {
     switch (ev->kind) {
-        case COOP_HEVT_LEVEL_CHANGE:
+        case COOP_HEVT_LEVEL_CHANGE: {
+            bool entering_bonus = (ev->arg2_u8 != 0u && !bonus_map);
+            bool leaving_bonus = (ev->arg_u8 == 0u && ev->arg2_u8 == 0u);
+            if (entering_bonus && RaymanDansUneMapDuJeu && !dans_la_map_monde) {
+                ray_X_main_pos_init = ray.x;
+                ray_Y_main_pos_init = ray.y;
+                xmapsave = xmap;
+                ymapsave = ymap;
+                pal_id_at_wizard = current_pal_id;
+                save_save = save1.is_just_saved;
+            }
             g_coop.pending_world = ev->a;
             g_coop.pending_level = ev->b;
             g_coop.pending_epoch = ev->epoch;
             g_coop.pending_departlevel = ev->arg_u8;
             g_coop.pending_bonus_map = ev->arg2_u8;
             g_coop.level_change_pending = true;
-            g_coop.late_join_warp_pending = false;
+            g_coop.late_join_warp_pending = leaving_bonus;
             if (dans_la_map_monde) {
                 g_coop.world_map_enter_requested = true;
             }
             break;
+        }
         case COOP_HEVT_RETURN_TO_MAP:
             g_coop.world_epoch = ev->epoch;
             g_coop.host_paused = false;
@@ -2850,6 +2877,94 @@ static void coop_client_warp_to_host_pose(void) {
     build_active_table();
 }
 
+static void coop_warp_into_locked_arena_if_outside(void) {
+    if (!coop_is_active() || !scrollLocked || dans_la_map_monde || !RaymanDansUneMapDuJeu ||
+        new_level || new_world) {
+        return;
+    }
+    if (g_coop.local_lifecycle != COOP_LIFE_ALIVE || !ray.flags.alive ||
+        ray_mode == MODE_3_MORT_DE_RAYMAN ||
+        ray_mode == MODE_2_RAY_ON_MS ||
+        ray_mode == MODE_4_MORT_DE_RAYMAN_ON_MS) {
+        return;
+    }
+
+    int32_t arena_x1 = scroll_start_x;
+    int32_t arena_x2 = scroll_end_x + SCREEN_WIDTH;
+    int32_t arena_y1 = scroll_start_y;
+    int32_t arena_y2 = scroll_end_y + SCREEN_HEIGHT;
+    int32_t fx = (int32_t)ray.x + ray.offset_bx;
+    int32_t fy = (int32_t)ray.y + ray.offset_by;
+    if (fx >= arena_x1 + 8 && fx <= arena_x2 - 8 &&
+        fy >= arena_y1 + 16 && fy <= arena_y2 - 4) {
+        return;
+    }
+
+    int32_t min_rx = arena_x1 + 24 - ray.offset_bx;
+    int32_t max_rx = MAX(min_rx, arena_x2 - 24 - ray.offset_bx);
+    int32_t min_ry = arena_y1 + 24 - ray.offset_by;
+    int32_t max_ry = MAX(min_ry, arena_y2 - 24 - ray.offset_by);
+
+    bool found = false;
+    int32_t tx = arena_x1 + (SCREEN_WIDTH / 2) - ray.offset_bx;
+    int32_t ty = arena_y1 + 64 - ray.offset_by;
+    for (uint8_t s = 0u; s < COOP_MAX_PLAYERS; ++s) {
+        if (s == g_coop.local_slot) continue;
+        const coop_player_pose_t* p = &g_coop.players[s];
+        if (!p->occupied || p->lifecycle != COOP_LIFE_ALIVE ||
+            (p->flags & COOP_POSE_FLAG_ALIVE) == 0u) {
+            continue;
+        }
+        int32_t px = (int32_t)p->x + ray.offset_bx;
+        int32_t py = (int32_t)p->y + ray.offset_by;
+        if (px >= arena_x1 && px <= arena_x2 && py >= arena_y1 && py <= arena_y2) {
+            tx = p->x;
+            ty = p->y;
+            found = true;
+            break;
+        }
+    }
+    (void)found;
+    tx = MAX(min_rx, MIN(max_rx, tx));
+    ty = MAX(min_ry, MIN(max_ry, ty));
+
+    ray.x = (s16)tx;
+    ray.y = (s16)ty;
+    ray.speed_x = 0;
+    ray.speed_y = 0;
+    decalage_en_cours = 0;
+    ray.follow_id = -1;
+    ray.iframes_timer = 90;
+    ray_se_noie = 0;
+    in_air_because_hit = 0;
+
+    for (int tries = 0; tries < 6; ++tries) {
+        int32_t rfx = (int32_t)ray.x + ray.offset_bx;
+        int32_t rfy = (int32_t)ray.y + ray.offset_by;
+        u8 foot_b = BTYP(rfx >> 4, rfy >> 4);
+        u8 body_b = BTYP(rfx >> 4, (rfy - 8) >> 4);
+        if (foot_b == BTYP_WATER || foot_b == BTYP_SPIKES || foot_b == BTYP_HURT ||
+            (block_flags[body_b] & (1u << BLOCK_FULLY_SOLID))) {
+            if ((int32_t)ray.y - 16 >= min_ry) {
+                ray.y = (s16)(ray.y - 16);
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    set_main_and_sub_etat(&ray, 2, 1);
+
+    if (xmap < scroll_start_x) xmap = scroll_start_x;
+    if (xmap > scroll_end_x) xmap = scroll_end_x;
+    if (ymap < scroll_start_y) ymap = scroll_start_y;
+    if (ymap > scroll_end_y) ymap = scroll_end_y;
+    LEFT_MAP_BORDER = (s16)(xmap + 20 - ray.offset_bx);
+    RIGHT_MAP_BORDER = (s16)(xmap + SCREEN_WIDTH - ray.offset_bx - 36);
+    calc_obj_pos(&ray);
+}
+
 void coop_pre_tick(void) {
     if (!coop_is_active()) return;
     ++g_coop.tick;
@@ -2869,6 +2984,7 @@ void coop_pre_tick(void) {
         }
     }
     coop_pump_idle();
+    coop_warp_into_locked_arena_if_outside();
     coop_update_remote_player_sfx();
     coop_host_spawn_remote_drown_splashes();
 
@@ -2940,6 +3056,7 @@ void coop_post_tick(void) {
     }
 
     if (gele != 1 && !dans_la_map_monde) {
+        coop_warp_into_locked_arena_if_outside();
         coop_skops_behind_rule();
         coop_fee_trigger_tick();
         coop_black_ray_trigger_tick();
