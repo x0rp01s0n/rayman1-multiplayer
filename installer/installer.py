@@ -20,6 +20,7 @@ import threading
 import icon
 
 NAME = "Rayman 1 Co-op"
+APP_VERSION = "v1.0.4"
 ROOT_FILES = ("VIGNET.DAT", "RAY.LNG", "SNDH8B.DAT", "SNDD8B.DAT", "SNDVIG.DAT")
 PCMAP_FILES = ("ALLFIX.DAT", "BRAY.DAT")
 BINARY = "rayman1-coop.exe" if sys.platform == "win32" else "rayman1-coop"
@@ -144,6 +145,50 @@ def account_id(target):
     return value
 
 
+def new_version():
+    """Return the version bundled with this setup, falling back to APP_VERSION."""
+    try:
+        text = (payload_dir() / "version.txt").read_text().strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return APP_VERSION
+
+
+def installed_version(target):
+    """Return the version installed in `target`, or a best-effort label for older installs."""
+    try:
+        text = (target / "version.txt").read_text().strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    if (target / OLD_BINARY).is_file():
+        return "v1.0.2 or earlier"
+    if (target / BINARY).is_file():
+        return "an earlier version"
+    return None
+
+
+def short_path(path):
+    """Format `path` concisely using %LOCALAPPDATA% (Windows) or ~ (Linux/macOS)."""
+    p = Path(path)
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            try:
+                rel = p.relative_to(Path(local))
+                return f"%LOCALAPPDATA%\\{rel}"
+            except ValueError:
+                pass
+    try:
+        rel = p.relative_to(home())
+        return "~" if str(rel) == "." else f"~/{rel}"
+    except ValueError:
+        return str(p)
+
+
 def existing_install():
     """Return data_dir() if it already holds valid Rayman Forever game files, else None."""
     target = data_dir()
@@ -224,6 +269,7 @@ def install(game=None, progress=lambda done, total: None, shortcuts=True):
     for notice in NOTICES:
         if (payload_dir() / notice).is_file():
             shutil.copyfile(payload_dir() / notice, target / notice)
+    (target / "version.txt").write_text(f"{new_version()}\n")
     installed.chmod(installed.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if shortcuts:
         if sys.platform == "win32":
@@ -356,7 +402,24 @@ def gui():
     buttons.pack(side="bottom", fill="x")
     install_button = ttk.Button(buttons, text="Install", state="disabled")
     install_button.pack(side="right")
+    update_yes_button = ttk.Button(buttons, text="Yes, update")
+    update_no_button = ttk.Button(buttons, text="No")
     play_button = ttk.Button(buttons, text="Play")
+    update_box = ttk.Frame(frame)
+    update_label = ttk.Label(update_box, text="", wraplength=480, justify="left")
+    update_label.pack(anchor="w", pady=(8, 4))
+
+    def show_fresh_picker():
+        update_box.pack_forget()
+        update_yes_button.pack_forget()
+        update_no_button.pack_forget()
+        state["source"] = None
+        state["is_update"] = False
+        drop.pack(fill="x", before=status)
+        choosers.pack(fill="x", pady=(8, 0), before=status)
+        status.config(text="", foreground="")
+        install_button.config(text="Install", state="disabled")
+        install_button.pack(side="right")
 
     def choose(path):
         if state["busy"]:
@@ -392,7 +455,7 @@ def gui():
 
     def set_busy(busy):
         state["busy"] = busy
-        for button in (install_button, folder_button, installer_button):
+        for button in (install_button, update_yes_button, update_no_button, folder_button, installer_button):
             button.config(state="disabled" if busy else "normal")
 
     def worker(source, is_update):
@@ -426,6 +489,8 @@ def gui():
                 prefix = "Updated. " if state["is_update"] else "Done. "
                 status.config(text=prefix + where_to_find_it())
                 install_button.pack_forget()
+                update_yes_button.pack_forget()
+                update_no_button.pack_forget()
                 choosers.pack_forget()
                 play_button.pack(side="right")
             else:
@@ -441,6 +506,8 @@ def gui():
     folder_button.config(command=browse_folder)
     installer_button.config(command=browse_installer)
     install_button.config(command=start_install)
+    update_yes_button.config(command=start_install)
+    update_no_button.config(command=show_fresh_picker)
     play_button.config(command=start_game)
     if DND_FILES:
         drop.drop_target_register(DND_FILES)
@@ -449,10 +516,27 @@ def gui():
     if existing is not None:
         state["source"] = existing
         state["is_update"] = True
-        drop.config(text=f"Existing installation found:\n{existing}\n"
-                         "(Drop a folder or GOG installer here to replace game files)")
-        status.config(text="Ready to update. Your saves and settings will be kept.")
-        install_button.config(text="Update", state="normal")
+        old_ver = installed_version(existing)
+        new_ver = new_version()
+        where = short_path(existing)
+        if old_ver:
+            found_line = f"Found Rayman 1 Co-op ({old_ver}) in {where}."
+        else:
+            found_line = f"Found an existing Rayman 1 Co-op installation in {where}."
+        if old_ver == new_ver:
+            ask_line = f"Reinstall {new_ver}? Your saves and settings will be kept."
+            yes_text = "Yes, reinstall"
+        else:
+            ask_line = f"Update to {new_ver}? Your saves and settings will be kept."
+            yes_text = "Yes, update"
+        drop.pack_forget()
+        choosers.pack_forget()
+        install_button.pack_forget()
+        update_label.config(text=f"{found_line}\n\n{ask_line}")
+        update_box.pack(fill="x", before=status)
+        update_yes_button.config(text=yes_text)
+        update_no_button.pack(side="right")
+        update_yes_button.pack(side="right", padx=(0, 8))
     poll()
     window.mainloop()
 
