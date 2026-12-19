@@ -250,8 +250,12 @@ static void coop_clear_dark_boss_flags(void) {
 }
 
 bool coop_start_host(uint16_t port, const char* bind_ip, uint32_t account_id) {
+    bool menu_flag = g_coop.menu_enabled;
+    uint32_t prev_account = g_coop.local_account_id;
     coop_stop();
     memset(&g_coop, 0, sizeof(g_coop));
+    g_coop.menu_enabled = menu_flag;
+    g_coop.local_account_id = account_id ? account_id : prev_account;
     coop_reset_runtime_session_state();
     coop_lan_init(&g_coop.lan);
 
@@ -287,8 +291,12 @@ bool coop_start_host(uint16_t port, const char* bind_ip, uint32_t account_id) {
 }
 
 bool coop_start_client(const char* host_addr, uint16_t port, uint32_t account_id) {
+    bool menu_flag = g_coop.menu_enabled;
+    uint32_t prev_account = g_coop.local_account_id;
     coop_stop();
     memset(&g_coop, 0, sizeof(g_coop));
+    g_coop.menu_enabled = menu_flag;
+    g_coop.local_account_id = account_id ? account_id : prev_account;
     coop_reset_runtime_session_state();
     coop_lan_init(&g_coop.lan);
 
@@ -318,6 +326,8 @@ bool coop_start_client(const char* host_addr, uint16_t port, uint32_t account_id
 }
 
 void coop_stop(void) {
+    bool menu_flag = g_coop.menu_enabled;
+    uint32_t account = g_coop.local_account_id;
     if (g_coop.running && g_coop.mode == COOP_MODE_CLIENT && g_coop.connected) {
         coop_client_event_t ev;
         memset(&ev, 0, sizeof(ev));
@@ -332,6 +342,8 @@ void coop_stop(void) {
     coop_udp_close(&g_coop.udp);
     memset(&g_coop, 0, sizeof(g_coop));
     coop_reset_runtime_session_state();
+    g_coop.menu_enabled = menu_flag;
+    g_coop.local_account_id = account;
     g_coop.mode = COOP_MODE_SOLO;
     g_coop.active_checkpoint_id = -1;
 }
@@ -379,10 +391,7 @@ bool coop_menu_enabled(void) {
 
 bool coop_menu_open(bool is_host, const char* address, uint16_t port) {
     uint32_t account = g_coop.local_account_id;
-    bool menu_flag = g_coop.menu_enabled;
     coop_stop();
-    g_coop.menu_enabled = menu_flag;
-    g_coop.local_account_id = account;
     if (is_host) {
         uint16_t use_port = port != 0u ? port : COOP_DEFAULT_PORT;
         return coop_start_host(use_port, "0.0.0.0", account);
@@ -397,11 +406,7 @@ bool coop_menu_open(bool is_host, const char* address, uint16_t port) {
 }
 
 void coop_menu_close(void) {
-    bool menu_flag = g_coop.menu_enabled;
-    uint32_t account = g_coop.local_account_id;
     coop_stop();
-    g_coop.menu_enabled = menu_flag;
-    g_coop.local_account_id = account;
 }
 
 bool coop_color_request_pending(void) {
