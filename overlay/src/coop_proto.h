@@ -45,6 +45,7 @@ typedef enum coop_host_event_kind_t {
     COOP_HEVT_VIGNETTE        = 11,
     COOP_HEVT_GAME_WON        = 12,
     COOP_HEVT_DARK_CURSE      = 13,
+    COOP_HEVT_FEE_TRIGGER     = 14,
 } coop_host_event_kind_t;
 
 /* World header flags */

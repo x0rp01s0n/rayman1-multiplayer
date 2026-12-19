@@ -143,6 +143,7 @@ typedef struct coop_state_t {
     int16_t dark_boss_param[3];
     int16_t dark_boss_flag_types[3];
     int8_t dark_tiny_pending;
+    bool fee_triggered;
 } coop_state_t;
 
 extern coop_state_t g_coop;

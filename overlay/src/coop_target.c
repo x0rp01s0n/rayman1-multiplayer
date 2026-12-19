@@ -372,7 +372,7 @@ void coop_host_pop_target_for_obj(void* saved_state_buf) {
 void coop_host_update_detect_zone_all_players(void* obj_ptr) {
     obj_t* obj = (obj_t*)obj_ptr;
     if (obj == NULL) return;
-    if (!coop_is_host()) {
+    if (!coop_is_host() || obj->type == TYPE_153_FEE) {
         SET_DETECT_ZONE_FLAG(obj);
         return;
     }
@@ -405,7 +405,7 @@ void coop_host_do_ray_in_zone_all_players(void* obj_ptr) {
     if (obj == NULL) return;
 
     /* Always check local host Rayman first (or solo) */
-    if (!coop_is_host()) {
+    if (!coop_is_host() || obj->type == TYPE_153_FEE) {
         if (OBJ_IN_ZONE(obj)) {
             ObjectsFonctions[obj->type].rayman_in_zone(obj);
         }

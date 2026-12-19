@@ -100,12 +100,14 @@ bool coop_client_owns_object_type(uint16_t type) {
         case TYPE_99_RAY_POS:
         case TYPE_137_REDUCTEUR:
         case TYPE_140_PT_GRAPPIN:
+        case TYPE_153_FEE:
         case TYPE_162_UFO_IDC:
         case TYPE_204_BLACK_RAY:
         case TYPE_214_BOUEE_JOE:
         case TYPE_205_BLACK_FIST:
         case TYPE_207_POELLE:
         case TYPE_236_ANNULE_SORT_DARK:
+        case TYPE_238_POING_FEE:
             return true;
         default:
             return false;
@@ -1585,6 +1587,46 @@ static void coop_dark_boss_tick(void) {
     }
 }
 
+static void coop_host_broadcast_fee_trigger(void) {
+    g_coop.fee_triggered = true;
+    coop_host_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = COOP_HEVT_FEE_TRIGGER;
+    ev.epoch = g_coop.world_epoch;
+    coop_broadcast_host_event(&ev);
+}
+
+static void coop_fee_trigger_tick(void) {
+    if (level.objects == NULL || fee_obj_id < 0 || fee_obj_id >= level.nb_objects) return;
+    obj_t* fee = &level.objects[fee_obj_id];
+    if (!g_coop.fee_triggered && (fee->detect_zone_flag != 0 || fee->sub_etat != 0)) {
+        if (coop_is_host()) {
+            coop_host_broadcast_fee_trigger();
+        } else if (coop_is_client()) {
+            g_coop.fee_triggered = true;
+            coop_client_event_t ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.kind = COOP_CEVT_RAY_COLL;
+            ev.obj_id = -4;
+            ev.arg = TYPE_153_FEE;
+            coop_send_client_event(&ev);
+        }
+    }
+    if (g_coop.fee_triggered && fee->sub_etat == 0) {
+        if (!fee->is_active) {
+            add_alwobj(fee);
+        }
+        fee->is_active = 1;
+        fee->flags.alive = 1;
+        fee->detect_zone_flag = 1;
+        if (g_coop.local_lifecycle == COOP_LIFE_BUBBLE) {
+            remoteRayXToReach = (s16)((fee->x - ray.offset_bx - 2) & ~1);
+        } else if (g_coop.local_lifecycle == COOP_LIFE_ALIVE && ray.flags.alive && ray_mode != 3) {
+            DoFeeRaymanZDD(fee);
+        }
+    }
+}
+
 static bool coop_ray_in_win_pose(void) {
     return ray.main_etat == 3 && (ray.sub_etat == 23 || ray.sub_etat == 7);
 }
@@ -1595,6 +1637,13 @@ static void host_handle_guest_ray_coll(uint8_t slot, const coop_client_event_t* 
         if (num_world == world_2_music && num_level == 15 && !new_level && !new_world) {
             coop_host_sync_sax_saved_hp_before_exit();
             ChangeLevel();
+        }
+        return;
+    }
+    /* Special Betilla shared trigger sentinel (obj_id == -4) */
+    if (ev->obj_id == -4 && ev->arg == TYPE_153_FEE) {
+        if (!g_coop.fee_triggered) {
+            coop_host_broadcast_fee_trigger();
         }
         return;
     }
@@ -1973,6 +2022,17 @@ static void host_handle_hello(const coop_addr_t* src, const uint8_t* payload, si
                     (void)coop_net_send_reliable(&g_coop.udp, &peer->addr, &peer->rel,
                                                  COOP_MSG_HOST_EVENT, 0u, buf, cn, now);
                 }
+            }
+        }
+        if (!dans_la_map_monde && g_coop.fee_triggered) {
+            coop_host_event_t fev;
+            memset(&fev, 0, sizeof(fev));
+            fev.kind = COOP_HEVT_FEE_TRIGGER;
+            fev.epoch = g_coop.world_epoch;
+            size_t fn = coop_encode_host_event(&fev, buf, sizeof(buf));
+            if (fn > 0u) {
+                (void)coop_net_send_reliable(&g_coop.udp, &peer->addr, &peer->rel,
+                                             COOP_MSG_HOST_EVENT, 0u, buf, fn, now);
             }
         }
     } else {
@@ -2420,6 +2480,11 @@ static void client_handle_host_event(const coop_host_event_t* ev) {
         case COOP_HEVT_DARK_CURSE:
             if (ev->epoch == 0u || ev->epoch == g_coop.world_epoch) {
                 coop_record_landed_curse((int16_t)ev->arg_u8, ev->a, ev->b);
+            }
+            break;
+        case COOP_HEVT_FEE_TRIGGER:
+            if (ev->epoch == 0u || ev->epoch == g_coop.world_epoch) {
+                g_coop.fee_triggered = true;
             }
             break;
         case COOP_HEVT_SFX:
@@ -2876,6 +2941,7 @@ void coop_post_tick(void) {
 
     if (gele != 1 && !dans_la_map_monde) {
         coop_skops_behind_rule();
+        coop_fee_trigger_tick();
         coop_black_ray_trigger_tick();
         coop_dark_curse_tick();
         coop_client_dark_fist_prop_tick();
@@ -2919,6 +2985,7 @@ void coop_on_level_init(bool new_lvl) {
     g_coop.fist_prop_shown = false;
     g_coop.dark2_text_on = false;
     g_coop.dark_tiny_pending = 0;
+    g_coop.fee_triggered = false;
     memset(g_coop.last_sent_valid, 0, sizeof(g_coop.last_sent_valid));
     memset(g_coop.client_obj_synced, 0, sizeof(g_coop.client_obj_synced));
     memset(g_coop.rider_owner, -1, sizeof(g_coop.rider_owner));
@@ -3162,7 +3229,8 @@ void coop_build_active_table_client(void) {
                     obj->type == TYPE_205_BLACK_FIST) && obj->flags.alive && !obj->is_active) {
             obj->is_active = 1;
         } else if ((obj->type == TYPE_64_SCROLL || obj->type == TYPE_137_REDUCTEUR ||
-                    obj->type == TYPE_207_POELLE || obj->type == TYPE_236_ANNULE_SORT_DARK) &&
+                    obj->type == TYPE_153_FEE || obj->type == TYPE_207_POELLE ||
+                    obj->type == TYPE_236_ANNULE_SORT_DARK) &&
                    obj->flags.alive && !obj->is_active &&
                    Abs(obj->x - cam_cx) < 420 && Abs(obj->y - cam_cy) < 320) {
             obj->is_active = 1;
