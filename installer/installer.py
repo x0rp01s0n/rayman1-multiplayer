@@ -16,11 +16,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import webbrowser
 
 import icon
 
 NAME = "Rayman 1 Co-op"
 APP_VERSION = "v1.0.4"
+GOG_URL = "https://www.gog.com/en/game/rayman_forever"
 ROOT_FILES = ("VIGNET.DAT", "RAY.LNG", "SNDH8B.DAT", "SNDD8B.DAT", "SNDVIG.DAT")
 PCMAP_FILES = ("ALLFIX.DAT", "BRAY.DAT")
 BINARY = "rayman1-coop.exe" if sys.platform == "win32" else "rayman1-coop"
@@ -371,7 +373,7 @@ def gui():
 
     window.title(f"{NAME} Setup")
     window.iconphoto(True, tk.PhotoImage(data=base64.b64encode(icon.png(icon.draw(setup=True), 2))))
-    window.geometry("520x360")
+    window.geometry("540x430")
     window.resizable(False, False)
     events = queue.Queue()
     state = {"source": None, "command": None, "busy": False, "is_update": False}
@@ -381,40 +383,68 @@ def gui():
     title_font = font.nametofont("TkDefaultFont").copy()
     title_font.configure(size=16, weight="bold")
     ttk.Label(frame, text=NAME, font=title_font).pack(anchor="w")
-    ttk.Label(frame, text="Bring your own Rayman Forever: the installed game folder or the GOG installer. "
-                          "Its game files get copied, nothing is uploaded.",
-              wraplength=480).pack(anchor="w", pady=(4, 12))
 
-    hint = ("Drop your Rayman Forever folder or GOG installer here" if DND_FILES
-            else "Choose your Rayman Forever folder or GOG installer below")
-    drop = tk.Label(frame, text=hint, relief="groove", borderwidth=2, height=4, wraplength=460)
+    install_intro = ttk.Frame(frame)
+    install_intro.pack(fill="x", pady=(4, 10))
+    ttk.Label(
+        install_intro,
+        text="You need your own copy of Rayman Forever to install this (no game files are included).",
+        wraplength=500,
+        justify="left",
+    ).pack(anchor="w")
+    link_font = font.nametofont("TkDefaultFont").copy()
+    link_font.configure(underline=True)
+    gog_link = tk.Label(
+        install_intro,
+        text="Get Rayman Forever on GOG (use Offline backup game installers)",
+        font=link_font,
+        fg="#1a5fb4",
+        cursor="hand2",
+    )
+    gog_link.pack(anchor="w", pady=(3, 6))
+    gog_link.bind("<Button-1>", lambda _event: webbrowser.open(GOG_URL))
+    ttk.Label(
+        install_intro,
+        text="1. Drag & drop the GOG installer (e.g. setup_rayman_forever_1.21_(28045).exe) below — don't run it.\n"
+             "2. Or choose an already-installed Rayman Forever folder instead.",
+        wraplength=500,
+        justify="left",
+    ).pack(anchor="w")
+
+    hint = ("Drag & drop setup_rayman_forever_1.21_(28045).exe here\n(or an installed Rayman Forever folder)"
+            if DND_FILES
+            else "Choose setup_rayman_forever_1.21_(28045).exe or your Rayman Forever folder below")
+    drop = tk.Label(frame, text=hint, relief="groove", borderwidth=2, height=4, wraplength=480)
     drop.pack(fill="x")
     choosers = ttk.Frame(frame)
     choosers.pack(fill="x", pady=(8, 0))
-    folder_button = ttk.Button(choosers, text="Choose game folder...")
-    folder_button.pack(side="left")
     installer_button = ttk.Button(choosers, text="Choose GOG installer...")
-    installer_button.pack(side="left", padx=(8, 0))
-    status = ttk.Label(frame, text="", wraplength=480)
+    installer_button.pack(side="left")
+    folder_button = ttk.Button(choosers, text="Choose game folder...")
+    folder_button.pack(side="left", padx=(8, 0))
+    status = ttk.Label(frame, text="", wraplength=500)
     status.pack(anchor="w", pady=(10, 6))
     bar = ttk.Progressbar(frame, mode="determinate")
     buttons = ttk.Frame(frame)
     buttons.pack(side="bottom", fill="x")
     install_button = ttk.Button(buttons, text="Install", state="disabled")
     install_button.pack(side="right")
+    reinstall_instead_button = ttk.Button(buttons, text="Reinstall instead")
     update_yes_button = ttk.Button(buttons, text="Yes, update")
     update_no_button = ttk.Button(buttons, text="No")
     play_button = ttk.Button(buttons, text="Play")
     update_box = ttk.Frame(frame)
-    update_label = ttk.Label(update_box, text="", wraplength=480, justify="left")
+    update_label = ttk.Label(update_box, text="", wraplength=500, justify="left")
     update_label.pack(anchor="w", pady=(8, 4))
 
     def show_fresh_picker():
         update_box.pack_forget()
+        reinstall_instead_button.pack_forget()
         update_yes_button.pack_forget()
         update_no_button.pack_forget()
         state["source"] = None
         state["is_update"] = False
+        install_intro.pack(fill="x", pady=(4, 10), before=status)
         drop.pack(fill="x", before=status)
         choosers.pack(fill="x", pady=(8, 0), before=status)
         status.config(text="", foreground="")
@@ -455,7 +485,8 @@ def gui():
 
     def set_busy(busy):
         state["busy"] = busy
-        for button in (install_button, update_yes_button, update_no_button, folder_button, installer_button):
+        for button in (install_button, reinstall_instead_button, update_yes_button,
+                       update_no_button, folder_button, installer_button):
             button.config(state="disabled" if busy else "normal")
 
     def worker(source, is_update):
@@ -489,6 +520,7 @@ def gui():
                 prefix = "Updated. " if state["is_update"] else "Done. "
                 status.config(text=prefix + where_to_find_it())
                 install_button.pack_forget()
+                reinstall_instead_button.pack_forget()
                 update_yes_button.pack_forget()
                 update_no_button.pack_forget()
                 choosers.pack_forget()
@@ -506,8 +538,9 @@ def gui():
     folder_button.config(command=browse_folder)
     installer_button.config(command=browse_installer)
     install_button.config(command=start_install)
+    reinstall_instead_button.config(command=show_fresh_picker)
     update_yes_button.config(command=start_install)
-    update_no_button.config(command=show_fresh_picker)
+    update_no_button.config(command=window.destroy)
     play_button.config(command=start_game)
     if DND_FILES:
         drop.drop_target_register(DND_FILES)
@@ -529,11 +562,13 @@ def gui():
         else:
             ask_line = f"Update to {new_ver}? Your saves and settings will be kept."
             yes_text = "Yes, update"
+        install_intro.pack_forget()
         drop.pack_forget()
         choosers.pack_forget()
         install_button.pack_forget()
         update_label.config(text=f"{found_line}\n\n{ask_line}")
         update_box.pack(fill="x", before=status)
+        reinstall_instead_button.pack(side="left")
         update_yes_button.config(text=yes_text)
         update_no_button.pack(side="right")
         update_yes_button.pack(side="right", padx=(0, 8))
