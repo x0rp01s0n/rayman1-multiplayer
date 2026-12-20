@@ -128,12 +128,16 @@ void coop_host_notify_continue_choice(bool accept_continue);
 int8_t coop_client_get_continue_decision(void);
 void coop_continue_end(bool gave_up);
 void coop_host_broadcast_vignette(uint8_t state, uint8_t page);
+void coop_host_broadcast_bonus_perfect(int16_t ltime, int16_t mtime, uint8_t state);
+bool coop_client_is_bonus_perfect_done(void);
 void coop_host_broadcast_game_won(void);
 void coop_on_game_won_credits_done(void);
 bool coop_client_is_vignette_active(void);
 uint8_t coop_client_vignette_page(void);
 void coop_host_return_to_map(void);
 void coop_host_on_inter_anim_start(void);
+bool coop_host_any_player_alive(void);
+int16_t coop_host_water_ref_ymap(void);
 
 /* Main engine tick & level hooks */
 void coop_pump_idle(void);

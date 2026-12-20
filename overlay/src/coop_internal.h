@@ -144,6 +144,7 @@ typedef struct coop_state_t {
     int16_t dark_boss_flag_types[3];
     int8_t dark_tiny_pending;
     bool fee_triggered;
+    bool bonus_perfect_done;
 } coop_state_t;
 
 extern coop_state_t g_coop;

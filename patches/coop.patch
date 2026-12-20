@@ -45,7 +45,7 @@ index 9dde564..ee05142 100644
              }
          } else if (current_display_prio == 2 && nb_cymbal_in_map != 0) {
 diff --git a/src/bonus.c b/src/bonus.c
-index 655e896..8ac059c 100644
+index 655e896..0eb0eb0 100644
 --- a/src/bonus.c
 +++ b/src/bonus.c
 @@ -18,7 +18,7 @@ void calc_left_time(void) {
@@ -57,6 +57,44 @@ index 655e896..8ac059c 100644
                      if (nb_wiz != 0) {
                          status_bar.num_wiz = nb_wiz_save;
                          departlevel = 0;
+@@ -67,6 +67,9 @@ void init_bonus_perfect(void) {
+ 
+ //23BA0
+ s16 do_perfect_bonus(u32 a1) {
++    if (coop_is_active()) {
++        coop_pump_idle();
++    }
+     horloges(1);
+     readinput();
+ 
+@@ -116,7 +119,11 @@ s16 do_perfect_bonus(u32 a1) {
+     }
+ 
+     bool done = false;
+-    if (loop_time > 500 || ((but0pressed() || but1pressed() || but2pressed() || but3pressed()) && loop_time > 50)) {
++    if (coop_is_client()) {
++        if (coop_client_is_bonus_perfect_done() || loop_time > 540) {
++            done = true;
++        }
++    } else if (loop_time > 500 || ((but0pressed() || but1pressed() || but2pressed() || but3pressed()) && loop_time > 50)) {
+         done = true;
+         fix_numlevel(&ray);
+     }
+@@ -151,7 +158,14 @@ void DO_PERFECT_BONUS_MAP(void) {
+                 stop_all_snd();
+                 PlayTchatchVignette(6);
+             }
++            if (coop_is_host()) {
++                coop_host_broadcast_bonus_perfect((int16_t)left_time, (int16_t)map_time,
++                                                  get_bonus_map_complete(num_world, num_level) ? 1u : 0u);
++            }
+             SYNCHRO_LOOP(do_perfect_bonus);
++            if (coop_is_host()) {
++                coop_host_broadcast_bonus_perfect(0, 0, 2u);
++            }
+             if (CarteSonAutorisee) {
+                 FreeTchatchVignette();
+             }
 diff --git a/src/cage.c b/src/cage.c
 index b370a94..a1820db 100644
 --- a/src/cage.c
@@ -170,7 +208,7 @@ index 771c0f5..c66c1f5 100644
          }
      }
 diff --git a/src/collision.c b/src/collision.c
-index 9420595..821edec 100644
+index 9420595..6598042 100644
 --- a/src/collision.c
 +++ b/src/collision.c
 @@ -1065,6 +1065,9 @@ void DO_POING_COLLISION(void) {
@@ -257,7 +295,36 @@ index 9420595..821edec 100644
                                  )
                          {
                              /* sgn() on android */
-@@ -2636,6 +2657,21 @@ void doHerseCommand(obj_t* obj) {
+@@ -2507,7 +2528,7 @@ void DO_EAU_QUI_MONTE(obj_t* obj) {
+     u8 temp_v0_7;
+     s16 other_1;
+ 
+-    if ((ray.flags.alive) && !(ray.main_etat == 3 && ray.sub_etat == 23)) {
++    if ((ray.flags.alive || coop_host_any_player_alive()) && !(ray.main_etat == 3 && ray.sub_etat == 23)) {
+         switch (num_world)
+         {
+             case 1:
+@@ -2534,7 +2555,7 @@ void DO_EAU_QUI_MONTE(obj_t* obj) {
+             case 3:
+                 if (pierreAcorde_obj_id == -1) {
+                     if (scroll_y != pierreAcorde_obj_id) {
+-                        obj->init_y = ymap + (SCREEN_HEIGHT - 80);
++                        obj->init_y = coop_host_water_ref_ymap() + (SCREEN_HEIGHT - 80);
+                         if (obj->y - 100 > obj->init_y) {
+                             obj->y -= 3;
+                         }
+@@ -2545,7 +2566,9 @@ void DO_EAU_QUI_MONTE(obj_t* obj) {
+                         obj->iframes_timer = 1;
+                     } else {
+                         if (obj->iframes_timer == 1) {
+-                            obj->init_y = (ray.offset_by + ray.y) - 30;
++                            obj->init_y = (coop_is_host() && (!ray.flags.alive || coop_bubble_is_local_bubbled()))
++                                              ? (coop_host_water_ref_ymap() + (SCREEN_HEIGHT - 80))
++                                              : ((ray.offset_by + ray.y) - 30);
+                             obj->iframes_timer = 0;
+                         }
+                         if (obj->init_y < obj->y) {
+@@ -2636,6 +2659,21 @@ void doHerseCommand(obj_t* obj) {
      }
  }
  
@@ -279,7 +346,7 @@ index 9420595..821edec 100644
  //30908
  void doBlackRaymanCommand(obj_t* br_obj) {
      obj_t *fist_obj;
-@@ -2652,6 +2688,13 @@ void doBlackRaymanCommand(obj_t* br_obj) {
+@@ -2652,6 +2690,13 @@ void doBlackRaymanCommand(obj_t* br_obj) {
          return;
      }
  
@@ -293,7 +360,7 @@ index 9420595..821edec 100644
      if (
          (ray.main_etat == 3 && ray.sub_etat == 23) ||
          (ray_mode == MODE_3_MORT_DE_RAYMAN && !(ray.main_etat == 2 && ray.sub_etat == 31))
-@@ -2676,6 +2719,10 @@ void doBlackRaymanCommand(obj_t* br_obj) {
+@@ -2676,6 +2721,10 @@ void doBlackRaymanCommand(obj_t* br_obj) {
  
      if (ray_stack_is_full) {
          if (black_pos_in_stack == ray_pos_in_stack - 1) {
@@ -304,7 +371,7 @@ index 9420595..821edec 100644
              fist_obj = &level.objects[black_fist_obj_id];
              br_obj->flags.alive = 0;
              fist_obj->flags.alive = 0;
-@@ -2787,7 +2834,11 @@ void DO_POELLE_COMMAND(obj_t* po_obj) {
+@@ -2787,7 +2836,11 @@ void DO_POELLE_COMMAND(obj_t* po_obj) {
          po_y = (po_y + po_obj->offset_hy) - (po_obj->y + po_obj->offset_by);
          po_obj->x = (ray.offset_bx + ray.x) - po_obj->offset_bx;
          po_obj->y = (ray.offset_by + ray.y) - po_obj->offset_by - po_y;

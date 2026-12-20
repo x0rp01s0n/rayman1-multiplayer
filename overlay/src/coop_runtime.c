@@ -100,6 +100,7 @@ bool coop_client_owns_object_type(uint16_t type) {
         case TYPE_99_RAY_POS:
         case TYPE_137_REDUCTEUR:
         case TYPE_140_PT_GRAPPIN:
+        case TYPE_141_NEIGE:
         case TYPE_153_FEE:
         case TYPE_162_UFO_IDC:
         case TYPE_204_BLACK_RAY:
@@ -538,9 +539,15 @@ void coop_continue_end(bool gave_up) {
     g_coop.continue_decision = 0;
     g_coop.game_over_waiting = false;
     if (gave_up) {
-        /* Return the whole party cleanly to the World Map instead of dropping the co-op session */
+        /* Reload the last disk save on Host (like vanilla) and return the whole party
+           cleanly to the World Map instead of dropping the co-op session. */
+        if (coop_is_host() && fichier_selectionne >= 1 && fichier_selectionne <= 3) {
+            LoadGameOnDisk(fichier_selectionne);
+        }
         fin_du_jeu = 0;
-        status_bar.lives = 3;
+        if (status_bar.lives < 3) {
+            status_bar.lives = 3;
+        }
         ray.hit_points = 2;
         status_bar.max_hitp = 2;
         if (nb_continue == 0) {
@@ -554,6 +561,21 @@ void coop_continue_end(bool gave_up) {
             g_coop.world_epoch++;
         }
     }
+}
+
+void coop_host_broadcast_bonus_perfect(int16_t ltime, int16_t mtime, uint8_t state) {
+    if (!coop_is_host()) return;
+    coop_host_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = COOP_HEVT_BONUS_PERFECT;
+    ev.a = ltime;
+    ev.b = mtime;
+    ev.arg_u8 = state;
+    coop_broadcast_host_event(&ev);
+}
+
+bool coop_client_is_bonus_perfect_done(void) {
+    return coop_is_client() && g_coop.bonus_perfect_done;
 }
 
 void coop_host_broadcast_vignette(uint8_t state, uint8_t page) {
@@ -1821,7 +1843,6 @@ static void host_handle_guest_ray_coll(uint8_t slot, const coop_client_event_t* 
         case TYPE_164_GENERATING_DOOR:
         case TYPE_78_PIRATE_BOMB:
         case TYPE_119_TNT_BOMB:
-        case TYPE_141_NEIGE:
         case TYPE_108_DARK2_PINK_FLY:
         case TYPE_148_GRAP_BONUS: {
             obj_t saved_ray = ray;
@@ -2183,6 +2204,7 @@ static void host_poll_network(uint64_t now) {
 /* --- Client: Incoming Packet Handler --- */
 
 static void coop_warp_into_locked_arena_if_outside(void);
+static void coop_snap_save1_to_checkpoint(const obj_t* cp_obj);
 
 static void client_apply_world_header(const coop_world_header_t* h) {
     g_coop.latest_header = *h;
@@ -2198,9 +2220,23 @@ static void client_apply_world_header(const coop_world_header_t* h) {
     g_coop.game_over_waiting = (h->flags & COOP_WHDR_GAME_OVER_WAIT) != 0u;
 
     /* Sync world map unlocks & cages */
+    s32 total_cages = 0;
     for (size_t i = 0u; i < COOP_MAX_WORLD_NODES; ++i) {
         t_world_info[i].state = h->world_map_state[i];
         t_world_info[i].nb_cages = h->world_map_cages[i];
+        total_cages += h->world_map_cages[i];
+        if (dans_la_map_monde && i < 17u &&
+            (t_world_info[i].state & 4) == 0 && mapobj[i].sub_etat != 46) {
+            u8 cages = t_world_info[i].nb_cages;
+            if (cages > 0u && mapobj[i].sub_etat == 39) {
+                set_sub_etat(&mapobj[i], (u8)(cages >= 6u ? 52u : (46u + cages)));
+            } else if (cages == 0u && mapobj[i].sub_etat >= 47 && mapobj[i].sub_etat <= 52) {
+                set_sub_etat(&mapobj[i], 39);
+            }
+        }
+    }
+    if (dans_la_map_monde) {
+        Nb_total_cages = (s16)total_cages;
     }
 
     /* Sync level-wide state only when on the matching level & epoch */
@@ -2216,7 +2252,6 @@ static void client_apply_world_header(const coop_world_header_t* h) {
         IsBossThere = (h->flags & COOP_WHDR_IS_BOSS_THERE) != 0u ? 1 : 0;
         fin_boss = (h->flags & COOP_WHDR_FIN_BOSS) != 0u ? 1 : 0;
         boss_mort = (h->flags & COOP_WHDR_BOSS_MORT) != 0u ? 1 : 0;
-        MapAvecPluieOuNeige = (h->flags & COOP_WHDR_SNOW_ACTIVE) != 0u ? 1 : 0;
         pixels_enfonce = h->pixels_enfonce;
 
         bool want_lock = (h->flags & COOP_WHDR_SCROLL_LOCKED) != 0u;
@@ -2480,6 +2515,7 @@ static void client_handle_host_event(const coop_host_event_t* ev) {
             g_coop.active_checkpoint_id = ev->a;
             if (level.objects != NULL && ev->a >= 0 && ev->a < level.nb_objects) {
                 saveGameState(&level.objects[ev->a], &save1);
+                coop_snap_save1_to_checkpoint(&level.objects[ev->a]);
             }
             ProchainEclair = 1;
             numero_palette_special = 0;
@@ -2556,6 +2592,19 @@ static void client_handle_host_event(const coop_host_event_t* ev) {
             } else {
                 g_coop.vignette_active = false;
                 g_coop.vignette_target_page = 10u;
+            }
+            break;
+        case COOP_HEVT_BONUS_PERFECT:
+            if (ev->arg_u8 == 2u) {
+                g_coop.bonus_perfect_done = true;
+            } else {
+                left_time = ev->a;
+                map_time = ev->b;
+                if (ev->arg_u8 == 1u) {
+                    set_bonus_map_complete(num_world, num_level);
+                }
+                g_coop.bonus_perfect_done = false;
+                loop_time = -2;
             }
             break;
         case COOP_HEVT_COLOR_ASSIGN:
@@ -3117,6 +3166,7 @@ void coop_on_level_init(bool new_lvl) {
     g_coop.dark2_text_on = false;
     g_coop.dark_tiny_pending = 0;
     g_coop.fee_triggered = false;
+    g_coop.bonus_perfect_done = false;
     memset(g_coop.last_sent_valid, 0, sizeof(g_coop.last_sent_valid));
     memset(g_coop.client_obj_synced, 0, sizeof(g_coop.client_obj_synced));
     memset(g_coop.rider_owner, -1, sizeof(g_coop.rider_owner));
@@ -3669,7 +3719,6 @@ bool coop_client_handle_ray_collision(int16_t obj_id, uint16_t obj_type) {
         case TYPE_133_SUPERHELICO:
         case TYPE_42_SIGNPOST:
         case TYPE_164_GENERATING_DOOR:
-        case TYPE_141_NEIGE:
         case TYPE_108_DARK2_PINK_FLY:
         case TYPE_148_GRAP_BONUS: {
             coop_client_event_t ev;
@@ -3729,9 +3778,64 @@ void coop_host_broadcast_pickup(coop_pickup_kind_t kind, uint8_t collector_slot,
     coop_broadcast_host_event(&ev);
 }
 
+static void coop_snap_save1_to_checkpoint(const obj_t* cp_obj) {
+    if (cp_obj == NULL || !save1.is_just_saved) return;
+    s16 rx = (s16)(cp_obj->x + 44 - ray.offset_bx);
+    s16 ry = (s16)(cp_obj->y + cp_obj->offset_by - ray.offset_by);
+    s16 cx = (s16)MAX(scroll_start_x, MIN(scroll_end_x, (s32)rx + ray.offset_bx - SCREEN_WIDTH / 2));
+    s16 cy = (s16)MAX(scroll_start_y, MIN(scroll_end_y, (s32)ry + ray.offset_by - SCREEN_HEIGHT / 2));
+    save1.ray_x_pos = rx;
+    save1.ray_y_pos = ry;
+    save1.x_map = cx;
+    save1.y_map = cy;
+    save1.ray_screen_x = (s16)(rx - cx + 8);
+    save1.ray_screen_y = (s16)(ry - cy);
+    save1.ray_main_etat = 0;
+    save1.ray_sub_etat = 0;
+    save1.ray_anim_index = 0;
+    save1.ray_anim_frame = 0;
+}
+
+bool coop_host_any_player_alive(void) {
+    if (!coop_is_host()) return false;
+    if (g_coop.local_lifecycle == COOP_LIFE_ALIVE && ray.flags.alive) return true;
+    for (uint8_t s = 1u; s < COOP_MAX_PLAYERS; ++s) {
+        if (!g_coop.peers[s].active) continue;
+        if (g_coop.players[s].occupied &&
+            g_coop.players[s].lifecycle == COOP_LIFE_ALIVE &&
+            (g_coop.players[s].flags & COOP_POSE_FLAG_ALIVE) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int16_t coop_host_water_ref_ymap(void) {
+    if (!coop_is_host()) return ymap;
+    if (g_coop.local_lifecycle == COOP_LIFE_ALIVE && ray.flags.alive) return ymap;
+    bool found = false;
+    s16 best_y = ymap;
+    for (uint8_t s = 1u; s < COOP_MAX_PLAYERS; ++s) {
+        if (!g_coop.peers[s].active) continue;
+        if (g_coop.players[s].occupied &&
+            g_coop.players[s].lifecycle == COOP_LIFE_ALIVE &&
+            (g_coop.players[s].flags & COOP_POSE_FLAG_ALIVE) != 0u) {
+            s16 gy = g_coop.players[s].cam_y;
+            if (!found || gy < best_y) {
+                best_y = gy;
+                found = true;
+            }
+        }
+    }
+    return best_y;
+}
+
 void coop_host_broadcast_checkpoint(int16_t obj_id, int16_t x, int16_t y) {
     if (!coop_is_host()) return;
     g_coop.active_checkpoint_id = obj_id;
+    if (level.objects != NULL && obj_id >= 0 && obj_id < level.nb_objects) {
+        coop_snap_save1_to_checkpoint(&level.objects[obj_id]);
+    }
     coop_host_event_t ev;
     memset(&ev, 0, sizeof(ev));
     ev.kind = COOP_HEVT_CHECKPOINT;
