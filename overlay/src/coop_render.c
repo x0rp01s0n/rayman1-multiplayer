@@ -1379,6 +1379,7 @@ void coop_render_fill_below_water(const void* obj_ptr) {
     if (min_y >= max_y || min_x >= max_x) return;
 
     for (u16 li = 0u; li < lpf; ++li, ++layer) {
+        if (li > 0u) break; /* Only extrude the main wave strip, never splash droplet layers */
         if (layer->sprite_index == 0u) continue;
         const sprite_t* spr = &obj->sprites[layer->sprite_index];
         if (spr->id == 0u) continue;
@@ -1393,6 +1394,7 @@ void coop_render_fill_below_water(const void* obj_ptr) {
         s32 inner_y = proj_y + ((spr->sprite_pos >> 4) & 0x0Fu);
         s32 w = spr->inner_width ? spr->inner_width : spr->outer_width;
         s32 h = spr->inner_height ? spr->inner_height : spr->outer_height;
+        if (w < 32) continue;
         s32 cx0 = MAX(min_x, inner_x);
         s32 cx1 = MIN(max_x, inner_x + w);
         s32 bottom_y = inner_y + h;
@@ -1403,7 +1405,9 @@ void coop_render_fill_below_water(const void* obj_ptr) {
             s32 sample_y = bottom_y - 1;
             const u8* src_row = draw_buffer + sample_y * SCREEN_WIDTH + cx0;
             s32 span = cx1 - cx0;
-            s_last_water_color = src_row[span / 2];
+            if (src_row[span / 2] != 0u) {
+                s_last_water_color = src_row[span / 2];
+            }
             for (s32 ry = bottom_y; ry < max_y; ++ry) {
                 memcpy(draw_buffer + ry * SCREEN_WIDTH + cx0, src_row, (size_t)span);
             }

@@ -21,13 +21,19 @@ shutil.rmtree(work, ignore_errors=True)
 sys.path.insert(0, str(here))
 import icon
 icons = icon.write_icons(work / "icons", name="setup", setup=True)
+data_files = [root / "LICENSE", here / "THIRD_PARTY.txt"]
+ref_name = os.environ.get("GITHUB_REF_NAME", "").strip()
+if ref_name.startswith("v"):
+    version_file = work / "version.txt"
+    version_file.write_text(f"{ref_name}\n")
+    data_files.append(version_file)
 subprocess.run([
     sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
     "--onedir" if system == "macos" else "--onefile",
     "--name", name,
     *(("--icon", str(icons["ico" if system == "windows" else "icns"])) if system != "linux" else ()),
     *(arg for path in payload for arg in ("--add-binary", f"{path}{os.pathsep}payload")),
-    *(arg for path in (root / "LICENSE", here / "THIRD_PARTY.txt") for arg in ("--add-data", f"{path}{os.pathsep}payload")),
+    *(arg for path in data_files for arg in ("--add-data", f"{path}{os.pathsep}payload")),
     "--collect-all", "tkinterdnd2",
     "--distpath", str(work / "dist"), "--workpath", str(work / "build"), "--specpath", str(work),
     str(here / "installer.py"),

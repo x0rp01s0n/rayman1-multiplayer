@@ -11,20 +11,6 @@ add_executable(rayverse
 )
 target_include_directories(rayverse PRIVATE src)
 
-# Players can only join a game running the exact same sources, so hash them into the build.
-file(GLOB _coop_sources LIST_DIRECTORIES false "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
-list(SORT _coop_sources)
-set(_coop_hash_input "")
-foreach(_file IN LISTS _coop_sources)
-    file(SHA256 "${_file}" _file_hash)
-    get_filename_component(_name "${_file}" NAME)
-    string(APPEND _coop_hash_input "${_name} ${_file_hash}\n")
-endforeach()
-string(SHA256 _coop_hash "${_coop_hash_input}")
-string(SUBSTRING "${_coop_hash}" 0 8 COOP_BUILD_HASH)
-message(STATUS "Co-op build hash: ${COOP_BUILD_HASH}")
-target_compile_definitions(rayverse PRIVATE COOP_BUILD_HASH=0x${COOP_BUILD_HASH}u)
-
 if (WIN32)
     target_link_libraries(rayverse PRIVATE user32 gdi32 shell32 winmm opengl32 glu32 ws2_32)
     # GUI app: no console window next to the game
