@@ -1,3 +1,4 @@
+<img width="1800" height="450" alt="rayman1-multiplayer-banner" src="https://github.com/user-attachments/assets/e428c71d-feca-445d-80bf-22959bd36ac1" />
 # Rayman 1 Co-op
 
 Online co-op for Rayman 1, up to 8 players. Each player has their own camera, health and fist, and the host keeps the world in sync.
