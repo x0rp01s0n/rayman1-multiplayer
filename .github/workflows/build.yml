@@ -56,10 +56,10 @@ jobs:
           COOPNET_FALLBACK_PORT: ${{ secrets.COOPNET_MOD_FALLBACK_PORT || vars.COOPNET_MOD_FALLBACK_PORT }}
         run: |
           extra=()
-          [ -n "$COOPNET_DISCOVERY_URL" ]  && extra+=("-DCOOPNET_MOD_DISCOVERY_URL=$COOPNET_DISCOVERY_URL")
-          [ -n "$COOPNET_DHT_PUBKEY_HEX" ] && extra+=("-DCOOPNET_MOD_DHT_PUBKEY_HEX=$COOPNET_DHT_PUBKEY_HEX")
-          [ -n "$COOPNET_FALLBACK_HOST" ]  && extra+=("-DCOOPNET_MOD_FALLBACK_HOST=$COOPNET_FALLBACK_HOST")
-          [ -n "$COOPNET_FALLBACK_PORT" ]  && extra+=("-DCOOPNET_MOD_FALLBACK_PORT=$COOPNET_FALLBACK_PORT")
+          if [ -n "$COOPNET_DISCOVERY_URL" ]; then extra+=("-DCOOPNET_MOD_DISCOVERY_URL=$COOPNET_DISCOVERY_URL"); fi
+          if [ -n "$COOPNET_DHT_PUBKEY_HEX" ]; then extra+=("-DCOOPNET_MOD_DHT_PUBKEY_HEX=$COOPNET_DHT_PUBKEY_HEX"); fi
+          if [ -n "$COOPNET_FALLBACK_HOST" ]; then extra+=("-DCOOPNET_MOD_FALLBACK_HOST=$COOPNET_FALLBACK_HOST"); fi
+          if [ -n "$COOPNET_FALLBACK_PORT" ]; then extra+=("-DCOOPNET_MOD_FALLBACK_PORT=$COOPNET_FALLBACK_PORT"); fi
           ./build.sh -DCMAKE_PREFIX_PATH="$PWD/.build/sdl-prefix" -DGLEW_USE_STATIC_LIBS=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 "${extra[@]}"
 
       - name: Build game
