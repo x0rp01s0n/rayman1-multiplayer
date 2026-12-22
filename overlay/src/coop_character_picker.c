@@ -410,11 +410,11 @@ void coop_character_modal_draw(bool world_map) {
         const bool leave_only = world_map || !coop_is_host();
         const bool has_code = (character_modal == CHARACTER_ESCAPE) && character_has_room_code();
         const char* online_row = coop_config_online_accepted()
-                                     ? "/[x] online co-op/"
-                                     : "/[ ] online co-op/";
+                                     ? "/online coop: on/"
+                                     : "/online coop: off/";
         const char* censor_row = coop_config_censor_code()
-                                     ? "/[x] censor code/"
-                                     : "/[ ] censor code/";
+                                     ? "/censor code: on/"
+                                     : "/censor code: off/";
         const char* pause_rows_online[7] = {
             "/copy code/",
             censor_row,
@@ -455,7 +455,15 @@ void coop_character_modal_draw(bool world_map) {
             } else if (coop_config_censor_code()) {
                 snprintf(code_line, sizeof(code_line), "/code: ******/");
             } else {
-                snprintf(code_line, sizeof(code_line), "/code: %s/", coop_online_room_code());
+                char lower_code[16];
+                const char* src = coop_online_room_code();
+                size_t k = 0u;
+                for (; src[k] != '\0' && k + 1u < sizeof(lower_code); ++k) {
+                    char ch = src[k];
+                    lower_code[k] = (ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+                }
+                lower_code[k] = '\0';
+                snprintf(code_line, sizeof(code_line), "/code: %s/", lower_code);
             }
             display_text(code_line, 160, 29, 2, recently_copied ? 1 : 0);
         }

@@ -382,7 +382,7 @@ static void lobby_enable_online_and_refresh(void) {
 static void lobby_disable_online(void) {
     coop_config_set_online_accepted(false);
     lobby_rebuild_rows();
-    lobby_message = "/online co-op disabled/";
+    lobby_message = "/online coop disabled/";
 }
 
 static void lobby_step_host_row(int delta) {
@@ -831,8 +831,8 @@ static void lobby_draw(void) {
                     lobby_draw_small_centered(116, "PUBLIC: VISIBLE IN THE ONLINE SERVER BROWSER!", 0x0f);
                 }
                 const char* cb = lobby_host_optin_checked
-                                     ? "/[x] accept online co-op/"
-                                     : "/[ ] accept online co-op/";
+                                     ? "/accept online coop: yes/"
+                                     : "/accept online coop: no/";
                 lobby_button(cb, 160, 141, lobby_host_row == HOST_ROW_ACCEPT);
             } else if (lobby_host_mode == HOST_MODE_PUBLIC) {
                 lobby_draw_small_centered(102, "PUBLIC LOBBY: VISIBLE IN THE SERVER BROWSER.", 0x0f);
@@ -852,15 +852,15 @@ static void lobby_draw(void) {
     }
 
     if (lobby_screen == LOBBY_SCREEN_OPTIN_JOIN) {
-        display_text("/online co-op/", 160, 30, 1, 0);
+        display_text("/online coop/", 160, 30, 1, 0);
         DrawBlackBoxNormal(draw_buffer, 18, 48, 88, 284);
         lobby_draw_optin_notice(56);
         char line[48];
         snprintf(line, sizeof(line), "JOINING ROOM CODE: %s", lobby_pending_code);
         lobby_draw_small_centered(92, line, 0x0f);
         const char* cb = lobby_optin_checked
-                             ? "/[x] accept online co-op/"
-                             : "/[ ] accept online co-op/";
+                             ? "/accept online coop: yes/"
+                             : "/accept online coop: no/";
         lobby_button(cb, 160, 128, lobby_optin_row == OPTIN_ROW_ACCEPT);
         lobby_button("/join room/", 106, 162,
                      lobby_optin_row == OPTIN_ROW_ACTIONS && !lobby_optin_side);
@@ -1034,7 +1034,7 @@ static void lobby_activate_host(void) {
     }
     if (!coop_config_online_accepted()) {
         if (!lobby_host_optin_checked) {
-            lobby_message = "/accept online co-op first/";
+            lobby_message = "/accept online coop first/";
             return;
         }
         coop_config_set_online_accepted(true);
@@ -1069,7 +1069,7 @@ static void lobby_activate(void) {
             return;
         }
         if (!lobby_optin_checked) {
-            lobby_message = "/accept online co-op first/";
+            lobby_message = "/accept online coop first/";
             return;
         }
         coop_config_set_online_accepted(true);
