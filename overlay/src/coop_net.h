@@ -17,16 +17,20 @@ extern "C" {
 #define COOP_NET_REL_WINDOW   64u
 #define COOP_NET_RESEND_MS    40u
 #define COOP_LAN_MAX_HOSTS    8u
+#define COOP_ADDR_RELAY_IPV4  0x00000001u
+
+struct coopnet_client;
 
 typedef struct coop_addr_t {
-    uint32_t ipv4_host; /* host byte order, e.g. 0x7F000001 for 127.0.0.1 */
-    uint16_t port;      /* host byte order */
+    uint32_t ipv4_host; /* host byte order, e.g. 0x7F000001 for 127.0.0.1; COOP_ADDR_RELAY_IPV4 for relay */
+    uint16_t port;      /* host byte order; (peer_id + 1) when ipv4_host == COOP_ADDR_RELAY_IPV4 */
 } coop_addr_t;
 
 typedef struct coop_udp_t {
     uintptr_t fd;
     bool open;
     uint16_t local_port;
+    struct coopnet_client* relay;
 } coop_udp_t;
 
 typedef struct coop_rel_slot_t {
@@ -70,6 +74,9 @@ uint64_t coop_now_ms(void);
 bool coop_addr_parse(const char* text, uint16_t default_port, coop_addr_t* out);
 bool coop_addr_equal(const coop_addr_t* a, const coop_addr_t* b);
 void coop_addr_format(const coop_addr_t* addr, char* buf, size_t buf_size);
+bool coop_addr_is_relay(const coop_addr_t* a);
+coop_addr_t coop_addr_make_relay(uint16_t peer_id);
+uint16_t coop_addr_relay_peer_id(const coop_addr_t* a);
 
 /* UDP socket lifecycle */
 bool coop_udp_open(coop_udp_t* sock, uint32_t bind_ipv4_host, uint16_t port, bool broadcast);

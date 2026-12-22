@@ -8,11 +8,38 @@ add_executable(rayverse
     src/stb_vorbis.c
     src/coop_net.c
     src/coop_proto.c
+    src/coopnet/coopnet_socket.c
+    src/coopnet/coopnet_proto.c
+    src/coopnet/coopnet_client.c
+    src/coopnet/coopnet_discovery.c
+    src/coopnet/coopnet_ed25519.c
+    src/coopnet/coopnet_dht.c
 )
-target_include_directories(rayverse PRIVATE src)
+target_include_directories(rayverse PRIVATE src src/coopnet)
+
+set(COOPNET_MOD_GAME_ID "" CACHE STRING "Override coop-forwarder game_id")
+set(COOPNET_MOD_DISCOVERY_URL "" CACHE STRING "Override coop-forwarder discovery URL")
+set(COOPNET_MOD_DHT_PUBKEY_HEX "" CACHE STRING "Override coop-forwarder DHT Ed25519 pubkey hex")
+set(COOPNET_MOD_FALLBACK_HOST "" CACHE STRING "Override coop-forwarder fallback host")
+set(COOPNET_MOD_FALLBACK_PORT "" CACHE STRING "Override coop-forwarder fallback port")
+if (NOT COOPNET_MOD_GAME_ID STREQUAL "")
+    target_compile_definitions(rayverse PRIVATE COOPNET_MOD_GAME_ID="${COOPNET_MOD_GAME_ID}")
+endif()
+if (NOT COOPNET_MOD_DISCOVERY_URL STREQUAL "")
+    target_compile_definitions(rayverse PRIVATE COOPNET_MOD_DISCOVERY_URL="${COOPNET_MOD_DISCOVERY_URL}")
+endif()
+if (NOT COOPNET_MOD_DHT_PUBKEY_HEX STREQUAL "")
+    target_compile_definitions(rayverse PRIVATE COOPNET_MOD_DHT_PUBKEY_HEX="${COOPNET_MOD_DHT_PUBKEY_HEX}")
+endif()
+if (NOT COOPNET_MOD_FALLBACK_HOST STREQUAL "")
+    target_compile_definitions(rayverse PRIVATE COOPNET_MOD_FALLBACK_HOST="${COOPNET_MOD_FALLBACK_HOST}")
+endif()
+if (NOT COOPNET_MOD_FALLBACK_PORT STREQUAL "")
+    target_compile_definitions(rayverse PRIVATE COOPNET_MOD_FALLBACK_PORT=${COOPNET_MOD_FALLBACK_PORT})
+endif()
 
 if (WIN32)
-    target_link_libraries(rayverse PRIVATE user32 gdi32 shell32 winmm opengl32 glu32 ws2_32)
+    target_link_libraries(rayverse PRIVATE user32 gdi32 shell32 winmm opengl32 glu32 ws2_32 winhttp)
     # GUI app: no console window next to the game
     set_target_properties(rayverse PROPERTIES WIN32_EXECUTABLE TRUE)
     if (MSVC)

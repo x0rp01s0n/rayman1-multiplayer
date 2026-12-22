@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "coop_net.h"
+#include "coopnet/coopnet.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -170,12 +171,31 @@ bool coop_addr_equal(const coop_addr_t* a, const coop_addr_t* b) {
 
 void coop_addr_format(const coop_addr_t* addr, char* buf, size_t buf_size) {
     if (addr == NULL || buf == NULL || buf_size == 0u) return;
+    if (coop_addr_is_relay(addr)) {
+        snprintf(buf, buf_size, "relay:peer%u", (unsigned)coop_addr_relay_peer_id(addr));
+        return;
+    }
     snprintf(buf, buf_size, "%u.%u.%u.%u:%u",
              (unsigned)((addr->ipv4_host >> 24) & 0xFFu),
              (unsigned)((addr->ipv4_host >> 16) & 0xFFu),
              (unsigned)((addr->ipv4_host >> 8) & 0xFFu),
              (unsigned)(addr->ipv4_host & 0xFFu),
              (unsigned)addr->port);
+}
+
+bool coop_addr_is_relay(const coop_addr_t* a) {
+    return a != NULL && a->ipv4_host == COOP_ADDR_RELAY_IPV4 && a->port > 0u;
+}
+
+coop_addr_t coop_addr_make_relay(uint16_t peer_id) {
+    coop_addr_t a;
+    a.ipv4_host = COOP_ADDR_RELAY_IPV4;
+    a.port = (uint16_t)(peer_id + 1u);
+    return a;
+}
+
+uint16_t coop_addr_relay_peer_id(const coop_addr_t* a) {
+    return (a != NULL && a->port > 0u) ? (uint16_t)(a->port - 1u) : 0u;
 }
 
 bool coop_udp_open(coop_udp_t* sock, uint32_t bind_ipv4_host, uint16_t port, bool broadcast) {
@@ -269,8 +289,15 @@ void coop_udp_close(coop_udp_t* sock) {
 bool coop_udp_send_raw(const coop_udp_t* sock, const coop_addr_t* dst,
                        const uint8_t* data, size_t len) {
     struct sockaddr_in sin;
-    if (sock == NULL || !sock->open || dst == NULL || data == NULL ||
+    if (sock == NULL || dst == NULL || data == NULL ||
         len == 0u || len > COOP_NET_MAX_DGRAM) {
+        return false;
+    }
+    if (coop_addr_is_relay(dst)) {
+        if (sock->relay == NULL) return false;
+        return coopnet_send_packet(sock->relay, coop_addr_relay_peer_id(dst), data, len);
+    }
+    if (!sock->open) {
         return false;
     }
     memset(&sin, 0, sizeof(sin));
@@ -292,7 +319,20 @@ int coop_udp_recv_raw(const coop_udp_t* sock, uint8_t* buf, size_t cap,
                       coop_addr_t* out_src) {
     struct sockaddr_in sin;
     coop_socklen_t slen = (coop_socklen_t)sizeof(sin);
-    if (sock == NULL || !sock->open || buf == NULL || cap == 0u) {
+    if (sock == NULL || buf == NULL || cap == 0u) {
+        return 0;
+    }
+    if (sock->relay != NULL) {
+        uint16_t from_peer = 0u;
+        size_t rn = coopnet_poll_packet(sock->relay, &from_peer, buf, cap);
+        if (rn > 0u) {
+            if (out_src != NULL) {
+                *out_src = coop_addr_make_relay(from_peer);
+            }
+            return (int)rn;
+        }
+    }
+    if (!sock->open) {
         return 0;
     }
     memset(&sin, 0, sizeof(sin));

@@ -328,6 +328,9 @@ bool coop_start_client(const char* host_addr, uint16_t port, uint32_t account_id
     return true;
 }
 
+static void coop_online_session_cleanup(void);
+static void coop_online_session_tick(void);
+
 void coop_stop(void) {
     bool menu_flag = g_coop.menu_enabled;
     uint32_t account = g_coop.local_account_id;
@@ -341,6 +344,7 @@ void coop_stop(void) {
     if (g_coop.dark2_text_on) {
         TextDark2_Affiche = false;
     }
+    coop_online_session_cleanup();
     coop_lan_close(&g_coop.lan);
     coop_udp_close(&g_coop.udp);
     memset(&g_coop, 0, sizeof(g_coop));
@@ -350,6 +354,8 @@ void coop_stop(void) {
     g_coop.mode = COOP_MODE_SOLO;
     g_coop.active_checkpoint_id = -1;
 }
+
+#include "coop_online.c"
 
 static bool coop_parse_endpoint(const char* raw, char* out_host, size_t out_host_cap,
                                 uint16_t* out_port) {
@@ -2626,7 +2632,7 @@ static void client_poll_network(uint64_t now) {
     uint8_t dgram[COOP_NET_MAX_DGRAM];
     coop_addr_t src;
 
-    if (!g_coop.connected && now >= g_coop.last_hello_ms + 250u) {
+    if (!g_coop.connected && coop_online_is_room_ready() && now >= g_coop.last_hello_ms + 250u) {
         g_coop.last_hello_ms = now;
         coop_hello_t hello;
         hello.protocol_version = COOP_PROTOCOL_VERSION;
@@ -2741,6 +2747,7 @@ static void client_poll_network(uint64_t now) {
 
 void coop_pump_idle(void) {
     if (!coop_is_active()) return;
+    coop_online_session_tick();
     uint64_t now = coop_now_ms();
     if (coop_is_host()) {
         host_poll_network(now);
@@ -3135,6 +3142,9 @@ void coop_post_tick(void) {
     }
 
     if (coop_is_host()) {
+        if (coop_online_is_session_online()) {
+            coop_online_update_description("World Map");
+        }
         host_broadcast_frame();
     } else if (coop_is_client() && g_coop.connected) {
         coop_player_pose_t my_pose;
@@ -3178,6 +3188,11 @@ void coop_on_level_init(bool new_lvl) {
     g_coop.boss_target_lock_ticks = 0u;
 
     if (coop_is_host()) {
+        if (coop_online_is_session_online()) {
+            char desc[64];
+            snprintf(desc, sizeof(desc), "World %d - Level %d", (int)num_world, (int)num_level);
+            coop_online_update_description(desc);
+        }
         if (new_lvl) {
             g_coop.active_checkpoint_id = -1;
             if (g_coop.announced_world == num_world && g_coop.announced_level == num_level) {
@@ -3907,6 +3922,9 @@ void coop_on_world_map_tick(void) {
         s_c_held = c_now;
     }
     if (coop_is_host()) {
+        if (coop_online_is_session_online()) {
+            coop_online_update_description("World Map");
+        }
         host_broadcast_frame();
     } else if (coop_is_client() && g_coop.has_latest_header) {
         const coop_world_header_t* h = &g_coop.latest_header;
