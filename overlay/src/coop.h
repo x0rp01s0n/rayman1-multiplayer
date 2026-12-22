@@ -277,6 +277,7 @@ bool coop_lobby_input(const void* sdl_event);
 bool coop_lobby_win32_input(unsigned int msg, uintptr_t wparam, intptr_t lparam);
 #endif
 void coop_lobby_network_frame(void);
+void coop_draw_save_room_code_banner(void);
 
 /* Rendering & UI hooks */
 void coop_render_remote_players(void);

@@ -228,9 +228,34 @@ static void lobby_scroll_into_view(void) {
     lobby_scroll = MIN(lobby_scroll, MAX(0, lobby_count - vis));
 }
 
+static bool lobby_contains_ci(const char* haystack, const char* needle) {
+    if (!needle || !needle[0]) return true;
+    if (!haystack || !haystack[0]) return false;
+    for (const char* h = haystack; *h; ++h) {
+        const char* p = h;
+        const char* q = needle;
+        while (*p && *q) {
+            char a = *p >= 'A' && *p <= 'Z' ? (char)(*p - 'A' + 'a') : *p;
+            char b = *q >= 'A' && *q <= 'Z' ? (char)(*q - 'A' + 'a') : *q;
+            if (a != b) break;
+            ++p;
+            ++q;
+        }
+        if (*q == '\0') return true;
+    }
+    return false;
+}
+
 static void lobby_add_row(const char* address, const char* label, const char* meta,
                           bool pinned, bool local, bool online) {
     if (lobby_count >= LOBBY_SERVER_LIMIT) return;
+    if (lobby_screen == LOBBY_SCREEN_JOIN && lobby_address[0] != '\0') {
+        if (!lobby_contains_ci(address, lobby_address) &&
+            !lobby_contains_ci(label, lobby_address) &&
+            !lobby_contains_ci(meta, lobby_address)) {
+            return;
+        }
+    }
     if (!online) {
         for (int i = 0; i < lobby_count; ++i) {
             if (!lobby_rows[i].online && lobby_servers_equal(lobby_rows[i].address, address)) {
@@ -847,8 +872,9 @@ static void lobby_draw(void) {
         }
 
         if (lobby_host_online) {
-            /* Room Name heading + editable box */
-            lobby_draw_small_text(20, 72, "NAME", 0x0f);
+            /* Room Name heading with solid black pill background + editable box */
+            DrawBlackBoxNormal(draw_buffer, 18, 70, 9, 26);
+            lobby_draw_small_text(21, 72, "NAME", 0x0f);
             if (lobby_host_row == HOST_ROW_NAME) PlasmaBox(18, 81, 284, 15, 1);
             DrawBlackBoxNormal(draw_buffer, 18, 80, 18, 284);
             lobby_draw_text(lobby_address, 24, 94, 272, lobby_host_row == HOST_ROW_NAME);
@@ -915,7 +941,7 @@ static void lobby_draw(void) {
         if (lobby_choice == LOBBY_ADDRESS) PlasmaBox(18, 33, 284, 15, 1);
         DrawBlackBoxNormal(draw_buffer, 18, 32, 18, 284);
         lobby_draw_text(lobby_address, 24, 46, 272, lobby_choice == LOBBY_ADDRESS);
-        if (!lobby_address[0]) display_text("/room code or host ip/", 160, 46, 2, 0);
+        if (!lobby_address[0]) display_text("/search, room code or ip/", 160, 46, 2, 0);
         lobby_button("/connect/", 88, 66, lobby_choice == LOBBY_ACTIONS && !lobby_side);
         lobby_button("/add server/", 232, 66, lobby_choice == LOBBY_ACTIONS && lobby_side);
 
@@ -1262,6 +1288,20 @@ static void lobby_init(void) {
 #ifndef _WIN32
     SDL_ShowCursor(SDL_ENABLE);
 #endif
+}
+
+void coop_draw_save_room_code_banner(void) {
+    if (!coop_is_host() || !coop_online_is_session_online()) return;
+    const char* code = coop_online_room_code();
+    if (!code || !code[0]) return;
+    char line[48];
+    if (coop_config_censor_code()) {
+        snprintf(line, sizeof(line), "ONLINE ROOM CODE: ******");
+    } else {
+        snprintf(line, sizeof(line), "ONLINE ROOM CODE: %s", code);
+    }
+    DrawBlackBoxNormal(draw_buffer, 76, 2, 11, 168);
+    lobby_draw_small_centered(5, line, 0x0f);
 }
 
 void coop_lobby_network_frame(void) {

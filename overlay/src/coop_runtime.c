@@ -3956,8 +3956,8 @@ void coop_on_world_map_tick(void) {
         }
         if (h->world_map_node < COOP_MAX_WORLD_NODES && num_world_choice != (s16)h->world_map_node) {
             num_world_choice = (s16)h->world_map_node;
-            old_num_world = num_world_choice;
             CHANGE_STAGE_NAMES();
+            old_num_world = num_world_choice;
         }
 
         /* Mirror Host binoculars exactly whenever Host is NOT in idle roaming mode;

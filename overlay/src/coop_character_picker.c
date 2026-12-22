@@ -121,7 +121,7 @@ void coop_character_options_return(bool world_map) {
 static u8 character_menu_rows(bool world_map) {
     (void)world_map;
     if (character_modal == CHARACTER_RETURN_TO_MAP || character_modal == CHARACTER_GAME_OVER) return 2u;
-    return character_has_room_code() ? 7u : 5u;
+    return character_has_room_code() ? 6u : 4u;
 }
 
 static int character_menu_step(void) {
@@ -130,7 +130,7 @@ static int character_menu_step(void) {
 
 static int character_menu_first_y(void) {
     if (character_modal == CHARACTER_RETURN_TO_MAP || character_modal == CHARACTER_GAME_OVER) return 102;
-    return character_has_room_code() ? 48 : 68;
+    return character_has_room_code() ? 54 : 80;
 }
 
 static int character_menu_left(void) {
@@ -279,8 +279,6 @@ void coop_character_modal_tick(bool world_map) {
                 character_set_modal(CHARACTER_OPTIONS);
                 GoMenu = world_map ? 2 : 1;
             } else if (character_menu_row == base + 3u) {
-                coop_config_set_online_accepted(!coop_config_online_accepted());
-            } else if (character_menu_row == base + 4u) {
                 if (world_map) {
                     character_set_modal(CHARACTER_NONE);
                     coop_menu_close();
@@ -409,26 +407,21 @@ void coop_character_modal_draw(bool world_map) {
         const bool confirming = character_modal == CHARACTER_RETURN_TO_MAP;
         const bool leave_only = world_map || !coop_is_host();
         const bool has_code = (character_modal == CHARACTER_ESCAPE) && character_has_room_code();
-        const char* online_row = coop_config_online_accepted()
-                                     ? "/online coop: on/"
-                                     : "/online coop: off/";
         const char* censor_row = coop_config_censor_code()
                                      ? "/censor code: on/"
                                      : "/censor code: off/";
-        const char* pause_rows_online[7] = {
+        const char* pause_rows_online[6] = {
             "/copy code/",
             censor_row,
             "/resume/",
             "/select character/",
             "/options/",
-            online_row,
             leave_only ? "/leave session/" : "/return to map/"
         };
-        const char* pause_rows_local[5] = {
+        const char* pause_rows_local[4] = {
             "/resume/",
             "/select character/",
             "/options/",
-            online_row,
             leave_only ? "/leave session/" : "/return to map/"
         };
         const char* confirm_rows[2] = {"/cancel/", leave_only ? "/leave/" : "/return/"};
@@ -441,7 +434,7 @@ void coop_character_modal_draw(bool world_map) {
         const int first_y = character_menu_first_y();
         const int left = character_menu_left();
         const int panel_y = (character_modal == CHARACTER_ESCAPE)
-                                ? (has_code ? 12 : 48)
+                                ? (has_code ? 18 : 61)
                                 : 61;
         const int panel_h = (first_y - panel_y) + step * count - 6;
         character_draw_panel((s16)left, (s16)panel_y, (s16)panel_h,
@@ -465,7 +458,7 @@ void coop_character_modal_draw(bool world_map) {
                 lower_code[k] = '\0';
                 snprintf(code_line, sizeof(code_line), "/code: %s/", lower_code);
             }
-            display_text(code_line, 160, 29, 2, recently_copied ? 1 : 0);
+            display_text(code_line, 160, 35, 2, recently_copied ? 1 : 0);
         }
         if (confirming) display_text(leave_only ? "/leave session?/" : "/return to map?/", 160, 80, 2, 0);
         if (game_over)  display_text("/load last checkpoint?/", 160, 80, 2, 0);
