@@ -146,11 +146,12 @@ enum {
 };
 
 enum {
-    HOST_ROW_MODE = 0,
-    HOST_ROW_NAME = 1,
-    HOST_ROW_ACCEPT = 2,
-    HOST_ROW_ACTIONS = 3,
-    HOST_ROW_COUNT = 4
+    HOST_ROW_ONLINE = 0,
+    HOST_ROW_PUBLIC = 1,
+    HOST_ROW_NAME = 2,
+    HOST_ROW_ACCEPT = 3,
+    HOST_ROW_ACTIONS = 4,
+    HOST_ROW_COUNT = 5
 };
 
 enum {
@@ -180,7 +181,8 @@ static lobby_screen_t lobby_screen = LOBBY_SCREEN_TITLE;
 static bool lobby_side, lobby_clicked;
 
 /* Host setup & Opt-in join state */
-static host_mode_t lobby_host_mode = HOST_MODE_LAN;
+static bool lobby_host_online = false;
+static bool lobby_host_public = false;
 static int lobby_host_row = 0;
 static bool lobby_host_side = false; /* false = Start, true = Back */
 static bool lobby_host_optin_checked = false;
@@ -213,7 +215,7 @@ static int lobby_footer_row(void) {
 static bool lobby_text_input_focused(void) {
     if (lobby_screen == LOBBY_SCREEN_JOIN && lobby_choice == LOBBY_ADDRESS) return true;
     if (lobby_screen == LOBBY_SCREEN_HOST && lobby_host_row == HOST_ROW_NAME &&
-        lobby_host_mode != HOST_MODE_LAN) return true;
+        lobby_host_online) return true;
     return false;
 }
 
@@ -326,8 +328,9 @@ static void lobby_set_text_buffer(const char* text) {
 static void lobby_open_host_screen(void) {
     snprintf(lobby_saved_join_addr, sizeof(lobby_saved_join_addr), "%s", lobby_address);
     lobby_set_text_buffer(coop_config_room_name());
-    lobby_host_mode = coop_config_online_accepted() ? HOST_MODE_PRIVATE : HOST_MODE_LAN;
-    lobby_host_row = HOST_ROW_MODE;
+    lobby_host_online = coop_config_online_accepted();
+    lobby_host_public = false;
+    lobby_host_row = HOST_ROW_ONLINE;
     lobby_host_side = false;
     lobby_host_optin_checked = coop_config_online_accepted();
     lobby_message = NULL;
@@ -388,9 +391,13 @@ static void lobby_disable_online(void) {
 static void lobby_step_host_row(int delta) {
     for (int tries = 0; tries < HOST_ROW_COUNT; ++tries) {
         lobby_host_row = (lobby_host_row + delta + HOST_ROW_COUNT) % HOST_ROW_COUNT;
-        if (lobby_host_row == HOST_ROW_NAME && lobby_host_mode == HOST_MODE_LAN) continue;
-        if (lobby_host_row == HOST_ROW_ACCEPT &&
-            (lobby_host_mode == HOST_MODE_LAN || coop_config_online_accepted())) continue;
+        if (!lobby_host_online &&
+            (lobby_host_row == HOST_ROW_PUBLIC ||
+             lobby_host_row == HOST_ROW_NAME ||
+             lobby_host_row == HOST_ROW_ACCEPT)) {
+            continue;
+        }
+        if (lobby_host_row == HOST_ROW_ACCEPT && coop_config_online_accepted()) continue;
         break;
     }
     lobby_message = NULL;
@@ -414,13 +421,18 @@ static bool lobby_click_coords(int x, int y, int clicks) {
     }
 
     if (lobby_screen == LOBBY_SCREEN_HOST) {
-        if (x >= 18 && x < 303 && y >= 34 && y < 56) {
-            lobby_host_row = HOST_ROW_MODE;
-            int step = (x < 160) ? -1 : 1;
-            lobby_host_mode = (host_mode_t)(((int)lobby_host_mode + step + 3) % 3);
+        if (x >= 18 && x < 303 && y >= 35 && y < 51) {
+            lobby_host_row = HOST_ROW_ONLINE;
+            lobby_host_online = !lobby_host_online;
+            if (!lobby_host_online) lobby_host_public = false;
             PlaySnd_old(68);
             lobby_message = NULL;
-        } else if (lobby_host_mode != HOST_MODE_LAN && x >= 18 && x < 303 && y >= 64 && y < 84) {
+        } else if (lobby_host_online && x >= 18 && x < 303 && y >= 51 && y < 68) {
+            lobby_host_row = HOST_ROW_PUBLIC;
+            lobby_host_public = !lobby_host_public;
+            PlaySnd_old(68);
+            lobby_message = NULL;
+        } else if (lobby_host_online && x >= 18 && x < 303 && y >= 78 && y < 99) {
             lobby_host_row = HOST_ROW_NAME;
             size_t i = lobby_text_left;
             int pos = 24;
@@ -432,13 +444,13 @@ static bool lobby_click_coords(int x, int y, int clicks) {
             }
             lobby_caret = lobby_anchor = i;
             lobby_message = NULL;
-        } else if (lobby_host_mode != HOST_MODE_LAN && !coop_config_online_accepted() &&
-                   x >= 18 && x < 303 && y >= 126 && y < 148) {
+        } else if (lobby_host_online && !coop_config_online_accepted() &&
+                   x >= 18 && x < 303 && y >= 131 && y < 150) {
             lobby_host_row = HOST_ROW_ACCEPT;
             lobby_host_optin_checked = !lobby_host_optin_checked;
             PlaySnd_old(68);
             lobby_message = NULL;
-        } else if (y >= 152 && y < 176) {
+        } else if (y >= 154 && y < 178) {
             lobby_host_row = HOST_ROW_ACTIONS;
             lobby_host_side = (x >= 190);
             lobby_clicked = true;
@@ -529,12 +541,19 @@ static bool lobby_handle_nav_key(int dir_v, int dir_h, bool repeat, bool down,
         }
         if (dir_h != 0) {
             if (!down) return true;
-            if (lobby_host_row == HOST_ROW_NAME && lobby_host_mode != HOST_MODE_LAN) {
+            if (lobby_host_row == HOST_ROW_NAME && lobby_host_online) {
                 lobby_edit_key_code(dir_h < 0 ? LOBBY_KEY_LEFT : LOBBY_KEY_RIGHT, true, extend, shortcut);
                 lobby_message = NULL;
             } else if (!repeat && nb_fade == 0) {
-                if (lobby_host_row == HOST_ROW_MODE) {
-                    lobby_host_mode = (host_mode_t)(((int)lobby_host_mode + (dir_h < 0 ? 2 : 1)) % 3);
+                if (lobby_host_row == HOST_ROW_ONLINE) {
+                    lobby_host_online = !lobby_host_online;
+                    if (!lobby_host_online) lobby_host_public = false;
+                    PlaySnd_old(68);
+                } else if (lobby_host_row == HOST_ROW_PUBLIC && lobby_host_online) {
+                    lobby_host_public = !lobby_host_public;
+                    PlaySnd_old(68);
+                } else if (lobby_host_row == HOST_ROW_ACCEPT && lobby_host_online && !coop_config_online_accepted()) {
+                    lobby_host_optin_checked = !lobby_host_optin_checked;
                     PlaySnd_old(68);
                 } else if (lobby_host_row == HOST_ROW_ACTIONS) {
                     lobby_host_side = (dir_h > 0);
@@ -645,7 +664,7 @@ bool coop_lobby_win32_input(unsigned int msg, uintptr_t wparam, intptr_t lparam)
                 return true;
             }
             if (lobby_screen == LOBBY_SCREEN_HOST && lobby_host_row == HOST_ROW_NAME &&
-                lobby_host_mode != HOST_MODE_LAN) {
+                lobby_host_online) {
                 char buf[2] = { (char)ch, '\0' };
                 if (strlen(lobby_address) < 48u) lobby_insert_text(buf);
                 return true;
@@ -718,7 +737,7 @@ bool coop_lobby_input(const void* sdl_event) {
             return true;
         }
         if (lobby_screen == LOBBY_SCREEN_HOST && lobby_host_row == HOST_ROW_NAME &&
-            lobby_host_mode != HOST_MODE_LAN) {
+            lobby_host_online) {
             if (strlen(lobby_address) < 48u) lobby_insert_text(event->text.text);
             return true;
         }
@@ -803,44 +822,59 @@ static void lobby_draw(void) {
     }
 
     if (lobby_screen == LOBBY_SCREEN_HOST) {
-        display_text("/host game/", 160, 24, 1, 0);
+        display_text("/host game/", 160, 22, 1, 0);
 
-        /* Visibility mode selector */
-        const char* mode_label =
-            lobby_host_mode == HOST_MODE_LAN     ? "/mode: lan only/" :
-            lobby_host_mode == HOST_MODE_PRIVATE ? "/mode: private online/" :
-                                                   "/mode: public online/";
-        lobby_button(mode_label, 160, 50, lobby_host_row == HOST_ROW_MODE);
+        /* Two crisp pixel-font checkboxes for LAN vs Online & Private vs Public */
+        DrawBlackBoxNormal(draw_buffer, 18, 34, 34, 284);
+        if (lobby_host_row == HOST_ROW_ONLINE) PlasmaBox(21, 37, 278, 12, 1);
+        lobby_draw_small_text(26, 40,
+            lobby_host_online
+                ? "[X] ONLINE CO-OP (VIA RELAY/P2P, NO VPN)"
+                : "[ ] ONLINE CO-OP (OFF = LAN / DIRECT-IP ONLY)",
+            0x0f);
 
-        if (lobby_host_mode == HOST_MODE_LAN) {
-            DrawBlackBoxNormal(draw_buffer, 18, 66, 66, 284);
-            lobby_draw_small_centered(84, "LOCAL NETWORK / DIRECT-IP ONLY.", 0x0f);
-            lobby_draw_small_centered(96, "NO CONNECTION TO ANY ONLINE SERVER.", 0x0f);
+        if (lobby_host_online) {
+            if (lobby_host_row == HOST_ROW_PUBLIC) PlasmaBox(21, 52, 278, 12, 1);
+            lobby_draw_small_text(26, 55,
+                lobby_host_public
+                    ? "[X] PUBLIC LOBBY (VISIBLE IN SERVER BROWSER)"
+                    : "[ ] PUBLIC LOBBY (OFF = PRIVATE ROOM CODE)",
+                0x0f);
         } else {
-            /* Room Name input box */
-            if (lobby_host_row == HOST_ROW_NAME) PlasmaBox(18, 65, 284, 15, 1);
-            DrawBlackBoxNormal(draw_buffer, 18, 64, 18, 284);
-            lobby_draw_text(lobby_address, 24, 78, 272, lobby_host_row == HOST_ROW_NAME);
-            if (!lobby_address[0]) display_text("/room name/", 160, 78, 2, 0);
+            lobby_draw_small_text(26, 55,
+                "    ENABLE ONLINE CO-OP FOR PUBLIC/PRIVATE",
+                0x0f);
+        }
 
-            /* Info / Opt-in warning box */
-            DrawBlackBoxNormal(draw_buffer, 18, 86, 60, 284);
+        if (lobby_host_online) {
+            /* Room Name heading + editable box */
+            lobby_draw_small_text(20, 72, "NAME", 0x0f);
+            if (lobby_host_row == HOST_ROW_NAME) PlasmaBox(18, 81, 284, 15, 1);
+            DrawBlackBoxNormal(draw_buffer, 18, 80, 18, 284);
+            lobby_draw_text(lobby_address, 24, 94, 272, lobby_host_row == HOST_ROW_NAME);
+            if (!lobby_address[0]) display_text("/room name/", 160, 94, 2, 0);
+
+            /* Disclaimer / status box */
+            DrawBlackBoxNormal(draw_buffer, 18, 102, 48, 284);
             if (!coop_config_online_accepted()) {
-                lobby_draw_optin_notice(88);
-                if (lobby_host_mode == HOST_MODE_PUBLIC) {
-                    lobby_draw_small_centered(116, "PUBLIC: VISIBLE IN THE ONLINE SERVER BROWSER!", 0x0f);
-                }
-                const char* cb = lobby_host_optin_checked
-                                     ? "/accept online coop: yes/"
-                                     : "/accept online coop: no/";
-                lobby_button(cb, 160, 141, lobby_host_row == HOST_ROW_ACCEPT);
-            } else if (lobby_host_mode == HOST_MODE_PUBLIC) {
-                lobby_draw_small_centered(102, "PUBLIC LOBBY: VISIBLE IN THE SERVER BROWSER.", 0x0f);
-                lobby_draw_small_centered(114, "PLAYERS CAN JOIN VIA BROWSER OR 6-CHAR CODE.", 0x0f);
+                lobby_draw_optin_notice(102);
+                if (lobby_host_row == HOST_ROW_ACCEPT) PlasmaBox(21, 134, 278, 12, 1);
+                lobby_draw_small_text(26, 137,
+                    lobby_host_optin_checked
+                        ? "[X] I ACCEPT THE ONLINE CO-OP DISCLAIMER"
+                        : "[ ] I ACCEPT THE ONLINE CO-OP DISCLAIMER",
+                    0x0f);
+            } else if (lobby_host_public) {
+                lobby_draw_small_centered(114, "PUBLIC LOBBY: VISIBLE IN THE SERVER BROWSER.", 0x0f);
+                lobby_draw_small_centered(126, "PLAYERS CAN JOIN VIA BROWSER OR 6-CHAR CODE.", 0x0f);
             } else {
-                lobby_draw_small_centered(102, "PRIVATE ONLINE LOBBY.", 0x0f);
-                lobby_draw_small_centered(114, "SHARE THE 6-CHAR ROOM CODE FROM PAUSE MENU.", 0x0f);
+                lobby_draw_small_centered(114, "PRIVATE ONLINE LOBBY.", 0x0f);
+                lobby_draw_small_centered(126, "SHARE THE 6-CHAR CODE FROM THE PAUSE MENU.", 0x0f);
             }
+        } else {
+            DrawBlackBoxNormal(draw_buffer, 18, 76, 74, 284);
+            lobby_draw_small_centered(102, "LOCAL NETWORK / DIRECT-IP ONLY.", 0x0f);
+            lobby_draw_small_centered(116, "NO CONNECTION TO ANY ONLINE SERVER.", 0x0f);
         }
 
         lobby_button("/start hosting/", 102, 168,
@@ -858,10 +892,12 @@ static void lobby_draw(void) {
         char line[48];
         snprintf(line, sizeof(line), "JOINING ROOM CODE: %s", lobby_pending_code);
         lobby_draw_small_centered(92, line, 0x0f);
-        const char* cb = lobby_optin_checked
-                             ? "/accept online coop: yes/"
-                             : "/accept online coop: no/";
-        lobby_button(cb, 160, 128, lobby_optin_row == OPTIN_ROW_ACCEPT);
+        if (lobby_optin_row == OPTIN_ROW_ACCEPT) PlasmaBox(21, 114, 278, 12, 1);
+        lobby_draw_small_text(26, 117,
+            lobby_optin_checked
+                ? "[X] I ACCEPT THE ONLINE CO-OP DISCLAIMER"
+                : "[ ] I ACCEPT THE ONLINE CO-OP DISCLAIMER",
+            0x0f);
         lobby_button("/join room/", 106, 162,
                      lobby_optin_row == OPTIN_ROW_ACTIONS && !lobby_optin_side);
         lobby_button("/back/", 238, 162,
@@ -1005,8 +1041,13 @@ static void lobby_pin(const char* address, bool toggle) {
 }
 
 static void lobby_activate_host(void) {
-    if (lobby_host_row == HOST_ROW_MODE) {
-        lobby_host_mode = (host_mode_t)(((int)lobby_host_mode + 1) % 3);
+    if (lobby_host_row == HOST_ROW_ONLINE) {
+        lobby_host_online = !lobby_host_online;
+        if (!lobby_host_online) lobby_host_public = false;
+        return;
+    }
+    if (lobby_host_row == HOST_ROW_PUBLIC) {
+        if (lobby_host_online) lobby_host_public = !lobby_host_public;
         return;
     }
     if (lobby_host_row == HOST_ROW_NAME) {
@@ -1022,7 +1063,7 @@ static void lobby_activate_host(void) {
         lobby_close_host_screen();
         return;
     }
-    if (lobby_host_mode == HOST_MODE_LAN) {
+    if (!lobby_host_online) {
         lobby_close_host_screen();
         if (coop_menu_open(true, NULL, 0u)) {
             menuEtape = 3;
@@ -1034,13 +1075,13 @@ static void lobby_activate_host(void) {
     }
     if (!coop_config_online_accepted()) {
         if (!lobby_host_optin_checked) {
-            lobby_message = "/accept online coop first/";
+            lobby_host_row = HOST_ROW_ACCEPT;
+            lobby_message = "/accept disclaimer first/";
             return;
         }
         coop_config_set_online_accepted(true);
     }
-    bool is_public = (lobby_host_mode == HOST_MODE_PUBLIC);
-    if (!coop_start_host_online(is_public, lobby_address)) {
+    if (!coop_start_host_online(lobby_host_public, lobby_address)) {
         snprintf(lobby_err_buf, sizeof(lobby_err_buf), "/%s/",
                  coop_online_error_message()[0] ? coop_online_error_message() : "could not host online");
         lobby_message = lobby_err_buf;
