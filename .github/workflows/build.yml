@@ -49,11 +49,33 @@ jobs:
 
       - name: Build game
         if: runner.os != 'Windows'
-        run: ./build.sh -DCMAKE_PREFIX_PATH="$PWD/.build/sdl-prefix" -DGLEW_USE_STATIC_LIBS=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+        env:
+          COOPNET_DISCOVERY_URL: ${{ secrets.COOPNET_MOD_DISCOVERY_URL || vars.COOPNET_MOD_DISCOVERY_URL }}
+          COOPNET_DHT_PUBKEY_HEX: ${{ secrets.COOPNET_MOD_DHT_PUBKEY_HEX || vars.COOPNET_MOD_DHT_PUBKEY_HEX }}
+          COOPNET_FALLBACK_HOST: ${{ secrets.COOPNET_MOD_FALLBACK_HOST || vars.COOPNET_MOD_FALLBACK_HOST }}
+          COOPNET_FALLBACK_PORT: ${{ secrets.COOPNET_MOD_FALLBACK_PORT || vars.COOPNET_MOD_FALLBACK_PORT }}
+        run: |
+          extra=()
+          if [ -n "$COOPNET_DISCOVERY_URL" ]; then extra+=("-DCOOPNET_MOD_DISCOVERY_URL=$COOPNET_DISCOVERY_URL"); fi
+          if [ -n "$COOPNET_DHT_PUBKEY_HEX" ]; then extra+=("-DCOOPNET_MOD_DHT_PUBKEY_HEX=$COOPNET_DHT_PUBKEY_HEX"); fi
+          if [ -n "$COOPNET_FALLBACK_HOST" ]; then extra+=("-DCOOPNET_MOD_FALLBACK_HOST=$COOPNET_FALLBACK_HOST"); fi
+          if [ -n "$COOPNET_FALLBACK_PORT" ]; then extra+=("-DCOOPNET_MOD_FALLBACK_PORT=$COOPNET_FALLBACK_PORT"); fi
+          ./build.sh -DCMAKE_PREFIX_PATH="$PWD/.build/sdl-prefix" -DGLEW_USE_STATIC_LIBS=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 "${extra[@]}"
 
       - name: Build game
         if: runner.os == 'Windows'
-        run: ./build.ps1
+        env:
+          COOPNET_DISCOVERY_URL: ${{ secrets.COOPNET_MOD_DISCOVERY_URL || vars.COOPNET_MOD_DISCOVERY_URL }}
+          COOPNET_DHT_PUBKEY_HEX: ${{ secrets.COOPNET_MOD_DHT_PUBKEY_HEX || vars.COOPNET_MOD_DHT_PUBKEY_HEX }}
+          COOPNET_FALLBACK_HOST: ${{ secrets.COOPNET_MOD_FALLBACK_HOST || vars.COOPNET_MOD_FALLBACK_HOST }}
+          COOPNET_FALLBACK_PORT: ${{ secrets.COOPNET_MOD_FALLBACK_PORT || vars.COOPNET_MOD_FALLBACK_PORT }}
+        run: |
+          $extra = @()
+          if ($env:COOPNET_DISCOVERY_URL)  { $extra += "-DCOOPNET_MOD_DISCOVERY_URL=$($env:COOPNET_DISCOVERY_URL)" }
+          if ($env:COOPNET_DHT_PUBKEY_HEX) { $extra += "-DCOOPNET_MOD_DHT_PUBKEY_HEX=$($env:COOPNET_DHT_PUBKEY_HEX)" }
+          if ($env:COOPNET_FALLBACK_HOST)  { $extra += "-DCOOPNET_MOD_FALLBACK_HOST=$($env:COOPNET_FALLBACK_HOST)" }
+          if ($env:COOPNET_FALLBACK_PORT)  { $extra += "-DCOOPNET_MOD_FALLBACK_PORT=$($env:COOPNET_FALLBACK_PORT)" }
+          ./build.ps1 @extra
 
       # innoextract lets the setup unpack the GOG installer, so it ships inside the setup
       - uses: msys2/setup-msys2@v2

@@ -516,7 +516,7 @@ index 947bfd7..8fc3394 100644
          RAY_DEMIRAY();
      }
 diff --git a/src/display.c b/src/display.c
-index c67ac78..3c2f48b 100644
+index c67ac78..7dc6b20 100644
 --- a/src/display.c
 +++ b/src/display.c
 @@ -1,6 +1,9 @@
@@ -572,7 +572,43 @@ index c67ac78..3c2f48b 100644
      }
  }
  
-@@ -401,7 +418,13 @@ s16 WORLD_CHOICE(u32 a1) {
+@@ -119,7 +136,7 @@ s16 selection_save_option_prg(u32 a1) {
+     }
+     action = 0;
+     ++TempsDemo;
+-    if (TempsDemo >= RunTimeDemo && !sortie_save && !fin_du_jeu) {
++    if (!coop_is_active() && TempsDemo >= RunTimeDemo && !sortie_save && !fin_du_jeu) {
+         InitDemoJeu();
+     }
+     return fin_du_jeu || sortie_save || ModeDemo || MENU_RETURN;
+@@ -143,7 +160,18 @@ void DO_SAVE_CHOICE(void) {
+     compteur = 0;
+     xwldmapsave = 0;
+     ywldmapsave = 0;
++    coop_save_mouse_set_active(true);
++#ifndef _WIN32
++    SDL_ShowCursor(SDL_ENABLE);
++#endif
+     SYNCHRO_LOOP(selection_save_option_prg);
++    coop_save_mouse_set_active(false);
++#ifndef _WIN32
++    SDL_ShowCursor(SDL_DISABLE);
++#endif
++    if (MENU_RETURN && coop_is_active()) {
++        coop_menu_close();
++    }
+     DO_FADE_OUT();
+     RESTORE_PALETTE();
+     block_free(main_mem_level);
+@@ -166,6 +194,7 @@ void AFFICHE_ECRAN_SAVE(void) {
+         ++compteur_clignote;
+     }
+     DISPLAY_FOND3();
++    coop_draw_save_room_code_banner();
+     display_text(language_txt[96], 160, debut_titre, 1, 0); // /choose a game/
+ 
+     s16 start_xpos;
+@@ -401,7 +430,13 @@ s16 WORLD_CHOICE(u32 a1) {
          next_clock_target = refresh_wait_ticks + a1;
      }
  
@@ -587,7 +623,7 @@ index c67ac78..3c2f48b 100644
      DO_CHEMIN();
  
      let_shadow = 0;
-@@ -420,9 +443,19 @@ s16 WORLD_CHOICE(u32 a1) {
+@@ -420,9 +455,19 @@ s16 WORLD_CHOICE(u32 a1) {
      draw_buffer = DrawBufferNormal;
  
      DISPLAY_STAGE_NAMES();
@@ -609,7 +645,7 @@ index c67ac78..3c2f48b 100644
      if (PROC_EXIT) {
          PlaySnd_old(77);
      }
-@@ -498,6 +531,9 @@ void DO_WORLD_MAP(void) {
+@@ -498,6 +543,9 @@ void DO_WORLD_MAP(void) {
      if (!get_casse_brique_active() && ALL_WORLD && !ModeDemo) {
          num_level_choice = SELECT_LEVEL(num_level_choice);
      }
@@ -619,7 +655,7 @@ index c67ac78..3c2f48b 100644
      if (!ModeDemo) {
          PlaySnd_old(69);
          WaitNSynchro(5);
-@@ -517,6 +553,10 @@ void DISPLAY_TXT_VIGNET(void) {
+@@ -517,6 +565,10 @@ void DISPLAY_TXT_VIGNET(void) {
  
  //353C8
  s16 display_vignet_prg(u32 a1) {
@@ -630,7 +666,7 @@ index c67ac78..3c2f48b 100644
      readinput();
      DISPLAY_FOND3();
      DISPLAY_TXT_VIGNET();
-@@ -526,6 +566,20 @@ s16 display_vignet_prg(u32 a1) {
+@@ -526,6 +578,20 @@ s16 display_vignet_prg(u32 a1) {
          --loop_timing;
      }
  
@@ -651,7 +687,7 @@ index c67ac78..3c2f48b 100644
      bool unk = ((ValidButPressed() || StartButPressed()) && loop_timing <= 3) || loop_timing <= 0;
      if (unk) {
          if (text_to_display[new_txt_fee + 2].text[0] != '\0') {
-@@ -534,12 +588,22 @@ s16 display_vignet_prg(u32 a1) {
+@@ -534,12 +600,22 @@ s16 display_vignet_prg(u32 a1) {
          } else {
              new_txt_fee = 10;
          }
@@ -674,7 +710,7 @@ index c67ac78..3c2f48b 100644
      mute_snd();
      ProchainEclair = 1;
      numero_palette_special = 0;
-@@ -577,6 +641,9 @@ void DISPLAY_GAME_VIGNET(void) {
+@@ -577,6 +653,9 @@ void DISPLAY_GAME_VIGNET(void) {
      RESTORE_PLAN3();
      sprite_clipping(xmin, xmax, ymin, ymax);
      INIT_FADE_IN();
@@ -684,7 +720,7 @@ index c67ac78..3c2f48b 100644
  }
  
  //355BC
-@@ -707,6 +774,7 @@ void DO_VICTOIRE(void) {
+@@ -707,6 +786,7 @@ void DO_VICTOIRE(void) {
          LOAD_VIGNET_GAME(main_mem_level);
          DISPLAY_PROTOON_BACK();
          DISPLAY_CREDITS();
@@ -692,7 +728,7 @@ index c67ac78..3c2f48b 100644
      }
  
      PROC_EXIT = false;
-@@ -883,6 +951,7 @@ void START_LEVEL_ANIM(void) {
+@@ -883,6 +963,7 @@ void START_LEVEL_ANIM(void) {
              EFFACE_VIDEO();
              stop_cd();
              INIT_FADE_IN();
@@ -900,7 +936,7 @@ index 074917e..ca92b36 100644
  
  //    win32_get_window_dimension(app_state->win32.window, &app_state->client_width, &app_state->client_height);
 diff --git a/src/menu.c b/src/menu.c
-index fcfbfa9..082b021 100644
+index fcfbfa9..1a22d07 100644
 --- a/src/menu.c
 +++ b/src/menu.c
 @@ -272,8 +272,17 @@ void init_key2txt(void) {
@@ -990,7 +1026,7 @@ index fcfbfa9..082b021 100644
 -        option_exit = 5;
 -        nbre_options = 5;
 -    }
-+    position = option_exit = nbre_options = OptionGame ? OPTIONS_QUIT_ROW + 1 : OPTIONS_QUIT_ROW;
++    position = option_exit = nbre_options = OPTIONS_QUIT_ROW + 1;
      first_option = 0;
      general_init_screen(20, 60, 5);
      if (restore_saved_options) {
@@ -1007,7 +1043,7 @@ index fcfbfa9..082b021 100644
  }
  
  //4A628
-@@ -687,34 +718,31 @@ void INIT_AFFICHE_ECRAN_OPTIONS(void) {
+@@ -687,34 +718,33 @@ void INIT_AFFICHE_ECRAN_OPTIONS(void) {
          to_display->field_D5 = 0;
          to_display->is_fond = 1;
          if (i == option_exit) {
@@ -1044,11 +1080,13 @@ index fcfbfa9..082b021 100644
                  default:
 +                    to_display->xpos = SCREEN_WIDTH / 2;
 +                    strcpy(to_display->text, i == OPTIONS_CONTROLS_ROW ? "/controls/" :
-+                           i == OPTIONS_DISPLAY_ROW ? options_display_label() : language_txt[195]);
++                           i == OPTIONS_DISPLAY_ROW ? options_display_label() :
++                           (!OptionGame && i == OPTIONS_QUIT_ROW) ? options_online_label() :
++                           language_txt[195]);
                      break;
              }
              to_display->ypos = i * (ecart_options + 15) + debut_options;
-@@ -782,19 +810,29 @@ void INIT_AFFICHE_ECRAN_OPTIONS(void) {
+@@ -782,19 +812,31 @@ void INIT_AFFICHE_ECRAN_OPTIONS(void) {
  //4AB34
  void AFFICHE_ECRAN_OPTIONS(void) {
      DISPLAY_FOND_MENU();
@@ -1061,9 +1099,11 @@ index fcfbfa9..082b021 100644
      }
      display_text(language_txt[181], SCREEN_WIDTH / 2, debut_titre, 1, 1); // /options/
      for (s32 option_index = first_option; option_index <= first_option + nbre_options; ++option_index) {
-+        if (option_index == OPTIONS_DISPLAY_ROW) {
++        if (option_index == OPTIONS_DISPLAY_ROW || (!OptionGame && option_index == OPTIONS_QUIT_ROW)) {
 +            display_item_t* item = menu_to_display + option_index;
-+            const char* label = options_display_label();
++            const char* label = (option_index == OPTIONS_DISPLAY_ROW)
++                                    ? options_display_label()
++                                    : options_online_label();
 +            if (strcmp(item->text, label) != 0) {
 +                strcpy(item->text, label);
 +                INIT_TXT_BOX(item);
@@ -1081,7 +1121,7 @@ index fcfbfa9..082b021 100644
          }
  
          // NOTE: some parts of the code below don't seem to make sense in the disassembly.
-@@ -829,8 +867,9 @@ void AFFICHE_ECRAN_OPTIONS(void) {
+@@ -829,8 +871,9 @@ void AFFICHE_ECRAN_OPTIONS(void) {
                  display_text(other_text, v8, y, 2, 5);
              }
          } else if (option_index == 1) {
@@ -1093,7 +1133,7 @@ index fcfbfa9..082b021 100644
              for (s32 i = 0; i < options.sound_volume; ++i) {
                  u8 color;
                  if (i >= (2 * max_sound) / 3) {
-@@ -842,17 +881,32 @@ void AFFICHE_ECRAN_OPTIONS(void) {
+@@ -842,17 +885,32 @@ void AFFICHE_ECRAN_OPTIONS(void) {
                  }
                  display_text("|", draw_x + ecart_barre * i, y, 2, color);
              }
@@ -1127,7 +1167,7 @@ index fcfbfa9..082b021 100644
              (button_released || (delai_repetition < compteur && (compteur % repetition) == 0))
      ) {
          PlaySnd_old(68);
-@@ -862,7 +916,7 @@ void DO_COMMANDE_OPTIONS(void) {
+@@ -862,7 +920,7 @@ void DO_COMMANDE_OPTIONS(void) {
              --position;
          }
      }
@@ -1136,7 +1176,7 @@ index fcfbfa9..082b021 100644
          (button_released || (delai_repetition < compteur && (compteur % repetition) == 0))
      ) {
          PlaySnd_old(68);
-@@ -872,7 +926,10 @@ void DO_COMMANDE_OPTIONS(void) {
+@@ -872,7 +930,10 @@ void DO_COMMANDE_OPTIONS(void) {
              ++position;
          }
      }
@@ -1148,7 +1188,7 @@ index fcfbfa9..082b021 100644
          options.music_enabled = !options.music_enabled;
          if (options.music_enabled) {
              SetCompteurTrameAudio();
-@@ -886,57 +943,39 @@ void DO_COMMANDE_OPTIONS(void) {
+@@ -886,57 +947,42 @@ void DO_COMMANDE_OPTIONS(void) {
                  MusicCdActive = 0;
              }
          }
@@ -1204,6 +1244,9 @@ index fcfbfa9..082b021 100644
 +        controls_menu_open = true;
 +    } else if (position == OPTIONS_DISPLAY_ROW && accept) {
 +        options_toggle_display();
++    } else if (position == OPTIONS_QUIT_ROW && !OptionGame && accept) {
++        coop_config_set_online_accepted(!coop_config_online_accepted());
++        PlaySnd_old(68);
 +    } else if (position == OPTIONS_QUIT_ROW && position != option_exit && accept) {
 +        options_clicked_yes_no = -1;
          if (confirmation_msg(0)) {
@@ -1228,7 +1271,7 @@ index fcfbfa9..082b021 100644
      if ((position == option_exit && MENU_RETURN != 1) || fin_du_jeu) {
          options_jeu.music_enabled = options.music_enabled;
          options_jeu.sound_volume = options.sound_volume;
-@@ -1939,6 +1978,12 @@ void AfficheYesNo(void) {
+@@ -1939,6 +1985,12 @@ void AfficheYesNo(void) {
  
  //4FAC4
  void DO_YESNOBIS(void) {
@@ -2169,7 +2212,7 @@ index 2bcc1ba..813a082 100644
  	glDrawBuffer(GL_BACK);
  	glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
 diff --git a/src/worldmap.c b/src/worldmap.c
-index 33306d0..cc1c01a 100644
+index 33306d0..84c8718 100644
 --- a/src/worldmap.c
 +++ b/src/worldmap.c
 @@ -746,8 +746,19 @@ void RESPOND_TO_LEFT(void) {
@@ -2268,7 +2311,23 @@ index 33306d0..cc1c01a 100644
      for (s32 i = 0; i < 23; ++i) { // NOTE: the loop only goes up to 23 here, not 24
          bonus_perfect[i] = 0;
      }
-@@ -1336,9 +1369,28 @@ void CHEAT_MODE_CONTINUE(void) {
+@@ -1025,6 +1058,15 @@ void DO_COMMANDE_SAVE(void) {
+ //69C1C
+ void SELECTION_SAVE_OPTION(void) {
+     TestCompteur();
++    int mouse_act = coop_save_consume_action();
++    if (mouse_act > 0) {
++        action = (s16)mouse_act;
++        PlaySnd_old(69);
++        if (action == 3) {
++            WaitNSynchro(20);
++        }
++        return;
++    }
+     if (positionx2 == 1 && ValidButPressed()) {
+         if (button_released || (delai_repetition < compteur && compteur % repetition == 0)) {
+             action = 1;
+@@ -1336,9 +1378,28 @@ void CHEAT_MODE_CONTINUE(void) {
  void MAIN_CONTINUE_PRG(void) {
      horloges(1);
  
@@ -2300,7 +2359,7 @@ index 33306d0..cc1c01a 100644
          if (mapobj[0].timer != 128) {
              mapobj[0].flags.alive = true;
          }
-@@ -1370,6 +1422,10 @@ void MAIN_CONTINUE_PRG(void) {
+@@ -1370,6 +1431,10 @@ void MAIN_CONTINUE_PRG(void) {
              break;
          case 27:
              ++loop_nb_trames;
@@ -2311,7 +2370,7 @@ index 33306d0..cc1c01a 100644
              if (loop_nb_trames == 60) {
                  loop_nb_trames = 0;
                  --loop_timing;
-@@ -1466,6 +1522,13 @@ void INIT_NO_MORE_CONTINUE(void) {
+@@ -1466,6 +1531,13 @@ void INIT_NO_MORE_CONTINUE(void) {
  
  //6AB98
  void MAIN_NO_MORE_CONTINUE_PRG(void) {
@@ -2325,7 +2384,7 @@ index 33306d0..cc1c01a 100644
      PROC_EXIT = SelectButPressed();
      if (EOA(&ray)) {
          PROC_EXIT = 1;
-@@ -1473,6 +1536,9 @@ void MAIN_NO_MORE_CONTINUE_PRG(void) {
+@@ -1473,6 +1545,9 @@ void MAIN_NO_MORE_CONTINUE_PRG(void) {
      if (PROC_EXIT) {
          fin_continue = 1;
          save1.save_obj_id = -1;

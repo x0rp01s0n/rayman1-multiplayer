@@ -22,6 +22,10 @@ static const char* options_display_label(void) {
     return fullscreen ? "/fullscreen/" : "/windowed/";
 }
 
+static const char* options_online_label(void) {
+    return coop_config_online_accepted() ? "/online coop: on/" : "/online coop: off/";
+}
+
 static void options_toggle_display(void) {
 #ifdef _WIN32
     toggle_fullscreen(global_app_state.win32.window);

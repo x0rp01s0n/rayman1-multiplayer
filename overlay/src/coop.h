@@ -107,6 +107,36 @@ bool coop_start_host(uint16_t port, const char* bind_ip, uint32_t account_id);
 bool coop_start_client(const char* host_addr, uint16_t port, uint32_t account_id);
 void coop_stop(void);
 
+/* Online Co-op (coop-forwarder) & persistent Opt-In config */
+bool coop_config_online_accepted(void);
+void coop_config_set_online_accepted(bool accepted);
+bool coop_config_censor_code(void);
+void coop_config_set_censor_code(bool censor);
+const char* coop_config_room_name(void);
+void coop_config_set_room_name(const char* name);
+
+bool coop_online_is_room_code(const char* text);
+bool coop_start_host_online(bool is_public, const char* room_name);
+bool coop_start_client_online(const char* room_code);
+void coop_online_update_description(const char* desc);
+bool coop_online_is_session_online(void);
+bool coop_online_is_room_ready(void);
+bool coop_online_has_error(void);
+const char* coop_online_error_message(void);
+const char* coop_online_room_code(void);
+const char* coop_online_conn_label(void);
+
+void coop_online_browser_close(void);
+void coop_online_browser_refresh(void);
+void coop_online_browser_tick(void);
+size_t coop_online_room_count(void);
+bool coop_online_room_info(size_t idx, char* out_code, size_t code_cap,
+                           char* out_name, size_t name_cap,
+                           char* out_desc, size_t desc_cap,
+                           uint8_t* out_cur, uint8_t* out_max);
+bool coop_online_browser_loading(void);
+const char* coop_online_browser_error(void);
+
 bool coop_is_active(void);
 bool coop_is_host(void);
 bool coop_is_client(void);
@@ -247,6 +277,9 @@ bool coop_lobby_input(const void* sdl_event);
 bool coop_lobby_win32_input(unsigned int msg, uintptr_t wparam, intptr_t lparam);
 #endif
 void coop_lobby_network_frame(void);
+void coop_draw_save_room_code_banner(void);
+void coop_save_mouse_set_active(bool active);
+int coop_save_consume_action(void);
 
 /* Rendering & UI hooks */
 void coop_render_remote_players(void);

@@ -33,6 +33,33 @@ static bool character_blocks_input = false, character_first = false, character_w
 static bool character_dim_frame = false;
 static rect_t character_color_panel = {0, 0, 0, 0};
 static s64 character_preview_started = 0;
+static s64 character_copied_at = 0;
+
+static bool character_has_room_code(void) {
+    return coop_is_host() && coop_online_is_session_online() &&
+           coop_online_room_code()[0] != '\0';
+}
+
+static bool character_clipboard_copy(const char* text) {
+    if (!text || !text[0]) return false;
+#ifdef _WIN32
+    if (!OpenClipboard(NULL)) return false;
+    EmptyClipboard();
+    size_t n = strlen(text) + 1u;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, n);
+    if (!mem) { CloseClipboard(); return false; }
+    void* dst = GlobalLock(mem);
+    if (dst) { memcpy(dst, text, n); GlobalUnlock(mem); SetClipboardData(CF_TEXT, mem); }
+    CloseClipboard();
+    return dst != NULL;
+#else
+    return SDL_SetClipboardText(text) == 0;
+#endif
+}
+
+static u8 character_escape_resume_row(void) {
+    return character_has_room_code() ? 2u : 0u;
+}
 
 static bool character_is_menu(character_modal_t modal) {
     return modal == CHARACTER_ESCAPE || modal == CHARACTER_RETURN_TO_MAP ||
@@ -94,21 +121,28 @@ void coop_character_options_return(bool world_map) {
 static u8 character_menu_rows(bool world_map) {
     (void)world_map;
     if (character_modal == CHARACTER_RETURN_TO_MAP || character_modal == CHARACTER_GAME_OVER) return 2u;
-    return 4u;
+    return character_has_room_code() ? 6u : 4u;
+}
+
+static int character_menu_step(void) {
+    return (character_modal == CHARACTER_ESCAPE) ? 20 : 22;
 }
 
 static int character_menu_first_y(void) {
-    return (character_modal == CHARACTER_RETURN_TO_MAP || character_modal == CHARACTER_GAME_OVER) ? 102 : 80;
+    if (character_modal == CHARACTER_RETURN_TO_MAP || character_modal == CHARACTER_GAME_OVER) return 102;
+    return character_has_room_code() ? 54 : 80;
 }
 
 static int character_menu_left(void) {
-    return character_modal == CHARACTER_GAME_OVER ? 37 : 75;
+    if (character_modal == CHARACTER_GAME_OVER) return 37;
+    return (character_modal == CHARACTER_ESCAPE) ? 55 : 75;
 }
 
 bool coop_character_menu_click(int x, int y) {
     if (character_is_menu(character_modal)) {
-        const int top = character_menu_first_y() - 15;
-        const int row = (y - top) / 22;
+        const int step = character_menu_step();
+        const int top = character_menu_first_y() - 14;
+        const int row = (y - top) / step;
         const int left = character_menu_left();
         if (x >= left && x < SCREEN_WIDTH - left && y >= top &&
             row >= 0 && row < (int)character_menu_rows(dans_la_map_monde != 0)) {
@@ -199,7 +233,7 @@ void coop_character_modal_tick(bool world_map) {
             character_open_picker(color, true);
         } else if (press & CHARACTER_BACK) {
             character_set_modal(CHARACTER_ESCAPE);
-            character_menu_row = 0u;
+            character_menu_row = character_escape_resume_row();
         }
         character_blocks_input |= (character_modal != CHARACTER_NONE);
         if (coop_is_host()) coop_set_host_paused(coop_character_host_menu_open());
@@ -213,7 +247,7 @@ void coop_character_modal_tick(bool world_map) {
         if (character_modal == CHARACTER_RETURN_TO_MAP) {
             if ((press & CHARACTER_BACK) || ((press & CHARACTER_ACCEPT) && character_menu_row == 0u)) {
                 character_set_modal(CHARACTER_ESCAPE);
-                character_menu_row = 3u;
+                character_menu_row = (u8)(character_menu_rows(world_map) - 1u);
             } else if (press & CHARACTER_ACCEPT) {
                 character_set_modal(CHARACTER_NONE);
                 if (coop_is_host()) {
@@ -232,12 +266,19 @@ void coop_character_modal_tick(bool world_map) {
         if (press & CHARACTER_BACK) {
             character_set_modal(CHARACTER_NONE);
         } else if (press & CHARACTER_ACCEPT) {
-            if (character_menu_row == 1u) {
+            const u8 base = character_escape_resume_row();
+            if (base > 0u && character_menu_row == 0u) {
+                if (character_clipboard_copy(coop_online_room_code())) {
+                    character_copied_at = get_clock();
+                }
+            } else if (base > 0u && character_menu_row == 1u) {
+                coop_config_set_censor_code(!coop_config_censor_code());
+            } else if (character_menu_row == base + 1u) {
                 character_open_picker(color, false);
-            } else if (character_menu_row == 2u) {
+            } else if (character_menu_row == base + 2u) {
                 character_set_modal(CHARACTER_OPTIONS);
                 GoMenu = world_map ? 2 : 1;
-            } else if (character_menu_row == 3u && rows == 4u) {
+            } else if (character_menu_row == base + 3u) {
                 if (world_map) {
                     character_set_modal(CHARACTER_NONE);
                     coop_menu_close();
@@ -365,20 +406,64 @@ void coop_character_modal_draw(bool world_map) {
         const bool game_over = character_modal == CHARACTER_GAME_OVER;
         const bool confirming = character_modal == CHARACTER_RETURN_TO_MAP;
         const bool leave_only = world_map || !coop_is_host();
-        const char* pause_rows[] = {"/resume/", "/select character/", "/options/",
-                                    leave_only ? "/leave session/" : "/return to map/"};
-        const char* confirm_rows[] = {"/cancel/", leave_only ? "/leave/" : "/return/"};
-        const char* game_over_rows[] = {"/yes/", "/return to home screen/"};
-        const char* const* rows = game_over ? game_over_rows : confirming ? confirm_rows : pause_rows;
+        const bool has_code = (character_modal == CHARACTER_ESCAPE) && character_has_room_code();
+        const char* censor_row = coop_config_censor_code()
+                                     ? "/censor code: on/"
+                                     : "/censor code: off/";
+        const char* pause_rows_online[6] = {
+            "/copy code/",
+            censor_row,
+            "/resume/",
+            "/select character/",
+            "/options/",
+            leave_only ? "/leave session/" : "/return to map/"
+        };
+        const char* pause_rows_local[4] = {
+            "/resume/",
+            "/select character/",
+            "/options/",
+            leave_only ? "/leave session/" : "/return to map/"
+        };
+        const char* confirm_rows[2] = {"/cancel/", leave_only ? "/leave/" : "/return/"};
+        const char* game_over_rows[2] = {"/yes/", "/return to home screen/"};
+        const char* const* rows = game_over ? game_over_rows :
+                                  confirming ? confirm_rows :
+                                  has_code ? pause_rows_online : pause_rows_local;
         const u8 count = character_menu_rows(world_map);
+        const int step = character_menu_step();
         const int first_y = character_menu_first_y();
         const int left = character_menu_left();
-        character_draw_panel((s16)left, 61, (s16)(first_y - 68 + 22 * count),
+        const int panel_y = (character_modal == CHARACTER_ESCAPE)
+                                ? (has_code ? 18 : 61)
+                                : 61;
+        const int panel_h = (first_y - panel_y) + step * count - 6;
+        character_draw_panel((s16)left, (s16)panel_y, (s16)panel_h,
                              (s16)(SCREEN_WIDTH - 2 * left));
+        if (has_code) {
+            bool recently_copied = (character_copied_at != 0 &&
+                                    get_seconds_elapsed(character_copied_at, get_clock()) < 2.0f);
+            char code_line[40];
+            if (recently_copied) {
+                snprintf(code_line, sizeof(code_line), "/code copied!/");
+            } else if (coop_config_censor_code()) {
+                snprintf(code_line, sizeof(code_line), "/code: ******/");
+            } else {
+                char lower_code[16];
+                const char* src = coop_online_room_code();
+                size_t k = 0u;
+                for (; src[k] != '\0' && k + 1u < sizeof(lower_code); ++k) {
+                    char ch = src[k];
+                    lower_code[k] = (ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+                }
+                lower_code[k] = '\0';
+                snprintf(code_line, sizeof(code_line), "/code: %s/", lower_code);
+            }
+            display_text(code_line, 160, 35, 2, recently_copied ? 1 : 0);
+        }
         if (confirming) display_text(leave_only ? "/leave session?/" : "/return to map?/", 160, 80, 2, 0);
         if (game_over)  display_text("/load last checkpoint?/", 160, 80, 2, 0);
         for (u8 i = 0u; i < count; ++i) {
-            const s16 y = (s16)(first_y + i * 22);
+            const s16 y = (s16)(first_y + i * step);
             if (i == character_menu_row) character_arrow(left + 11, y - 4, 1, coop_character_gray(220));
             display_text(rows[i], 160, y, 2, 0);
         }
