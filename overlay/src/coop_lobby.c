@@ -122,7 +122,8 @@ typedef enum {
     LOBBY_SCREEN_CREATING = 2,
     LOBBY_SCREEN_JOIN = 3,
     LOBBY_SCREEN_OPTIN_JOIN = 4,
-    LOBBY_SCREEN_CONNECTING = 5
+    LOBBY_SCREEN_CONNECTING = 5,
+    LOBBY_SCREEN_PASSWORD = 6
 } lobby_screen_t;
 
 typedef enum {
@@ -149,9 +150,16 @@ enum {
     HOST_ROW_ONLINE = 0,
     HOST_ROW_PUBLIC = 1,
     HOST_ROW_NAME = 2,
-    HOST_ROW_ACCEPT = 3,
-    HOST_ROW_ACTIONS = 4,
-    HOST_ROW_COUNT = 5
+    HOST_ROW_PASSWORD = 3,
+    HOST_ROW_ACCEPT = 4,
+    HOST_ROW_ACTIONS = 5,
+    HOST_ROW_COUNT = 6
+};
+
+enum {
+    PW_ROW_INPUT = 0,
+    PW_ROW_ACTIONS = 1,
+    PW_ROW_COUNT = 2
 };
 
 enum {
@@ -167,6 +175,7 @@ typedef struct {
     bool pinned;
     bool local;
     bool online;
+    bool has_password;
 } lobby_server_t;
 
 static display_item_t lobby_title[LOBBY_ROWS];
@@ -187,11 +196,20 @@ static int lobby_host_row = 0;
 static bool lobby_host_side = false; /* false = Start, true = Back */
 static bool lobby_host_optin_checked = false;
 static char lobby_saved_join_addr[LOBBY_ENDPOINT_SIZE];
+static char lobby_host_name[64];
+static char lobby_host_password[48];
+static int lobby_host_text_field = 0; /* 0 = none, 1 = name, 2 = password */
 
 static int lobby_optin_row = 0;
 static bool lobby_optin_side = false; /* false = Join, true = Back */
 static bool lobby_optin_checked = false;
 static char lobby_pending_code[16];
+
+/* Password prompt state */
+static int lobby_pw_row = 0;
+static bool lobby_pw_side = false; /* false = Join, true = Back */
+static char lobby_pw_target[LOBBY_ENDPOINT_SIZE];
+static char lobby_pw_saved_join_addr[LOBBY_ENDPOINT_SIZE];
 
 /* Save Select screen mouse & click-to-copy banner state */
 static bool s_save_mouse_active = false;
@@ -285,8 +303,10 @@ static int lobby_footer_row(void) {
 
 static bool lobby_text_input_focused(void) {
     if (lobby_screen == LOBBY_SCREEN_JOIN && lobby_choice == LOBBY_ADDRESS) return true;
-    if (lobby_screen == LOBBY_SCREEN_HOST && lobby_host_row == HOST_ROW_NAME &&
-        lobby_host_online) return true;
+    if (lobby_screen == LOBBY_SCREEN_PASSWORD && lobby_pw_row == PW_ROW_INPUT) return true;
+    if (lobby_screen == LOBBY_SCREEN_HOST &&
+        ((lobby_host_row == HOST_ROW_NAME && lobby_host_online) ||
+         lobby_host_row == HOST_ROW_PASSWORD)) return true;
     return false;
 }
 
@@ -318,7 +338,7 @@ static bool lobby_contains_ci(const char* haystack, const char* needle) {
 }
 
 static void lobby_add_row(const char* address, const char* label, const char* meta,
-                          bool pinned, bool local, bool online) {
+                          bool pinned, bool local, bool online, bool has_password) {
     if (lobby_count >= LOBBY_SERVER_LIMIT) return;
     if (lobby_screen == LOBBY_SCREEN_JOIN && lobby_address[0] != '\0') {
         if (!lobby_contains_ci(address, lobby_address) &&
@@ -344,6 +364,7 @@ static void lobby_add_row(const char* address, const char* label, const char* me
     row->pinned = pinned;
     row->local = local;
     row->online = online;
+    row->has_password = has_password;
 }
 
 static void lobby_rebuild_rows(void) {
@@ -361,20 +382,21 @@ static void lobby_rebuild_rows(void) {
             if (coop_online_room_info(i, code, sizeof(code), name, sizeof(name),
                                       desc, sizeof(desc), &cur, &maxp)) {
                 char meta[32];
+                bool has_pw = (strncmp(desc, "PW=1", 4) == 0);
                 snprintf(meta, sizeof(meta), "%u/%u", (unsigned)cur, (unsigned)maxp);
-                lobby_add_row(code, name[0] ? name : code, meta, false, false, true);
+                lobby_add_row(code, name[0] ? name : code, meta, false, false, true, has_pw);
             }
         }
     }
     for (int i = 0; i < LOBBY_FAVORITE_LIMIT && lobby_favorites[i][0]; ++i) {
-        lobby_add_row(lobby_favorites[i], lobby_favorites[i], NULL, true, false, false);
+        lobby_add_row(lobby_favorites[i], lobby_favorites[i], NULL, true, false, false, false);
     }
     for (size_t i = 0; i < lobby_lan_count(); ++i) {
         const char* addr = lobby_lan_address(i);
-        lobby_add_row(addr, addr, NULL, false, true, false);
+        lobby_add_row(addr, addr, NULL, false, true, false, false);
     }
     for (int i = 0; i < LOBBY_RECENT_LIMIT && lobby_recent[i][0]; ++i) {
-        lobby_add_row(lobby_recent[i], lobby_recent[i], NULL, false, false, false);
+        lobby_add_row(lobby_recent[i], lobby_recent[i], NULL, false, false, false, false);
     }
 
     if (at_footer) {
@@ -421,9 +443,33 @@ static void lobby_set_text_buffer(const char* text) {
     lobby_text_left = 0u;
 }
 
+static void lobby_host_flush_field(void) {
+    if (lobby_host_text_field == 1) {
+        snprintf(lobby_host_name, sizeof(lobby_host_name), "%s", lobby_address);
+    } else if (lobby_host_text_field == 2) {
+        snprintf(lobby_host_password, sizeof(lobby_host_password), "%s", lobby_address);
+    }
+}
+
+static void lobby_host_focus_row(int new_row) {
+    lobby_host_flush_field();
+    lobby_host_row = new_row;
+    if (new_row == HOST_ROW_NAME && lobby_host_online) {
+        lobby_host_text_field = 1;
+        lobby_set_text_buffer(lobby_host_name);
+    } else if (new_row == HOST_ROW_PASSWORD) {
+        lobby_host_text_field = 2;
+        lobby_set_text_buffer(lobby_host_password);
+    } else {
+        lobby_host_text_field = 0;
+    }
+}
+
 static void lobby_open_host_screen(void) {
     snprintf(lobby_saved_join_addr, sizeof(lobby_saved_join_addr), "%s", lobby_address);
-    lobby_set_text_buffer(coop_config_room_name());
+    snprintf(lobby_host_name, sizeof(lobby_host_name), "%s", coop_config_room_name());
+    lobby_host_password[0] = '\0';
+    lobby_host_text_field = 0;
     lobby_host_online = coop_config_online_accepted();
     lobby_host_public = false;
     lobby_host_row = HOST_ROW_ONLINE;
@@ -437,13 +483,37 @@ static void lobby_open_host_screen(void) {
 }
 
 static void lobby_close_host_screen(void) {
-    if (lobby_address[0]) coop_config_set_room_name(lobby_address);
+    lobby_host_flush_field();
+    if (lobby_host_name[0]) coop_config_set_room_name(lobby_host_name);
+    lobby_host_text_field = 0;
     lobby_set_text_buffer(lobby_saved_join_addr);
     lobby_screen = LOBBY_SCREEN_TITLE;
     lobby_message = NULL;
 #ifndef _WIN32
     SDL_StopTextInput();
 #endif
+}
+
+static void lobby_open_password_prompt(const char* target, const char* msg) {
+    if (lobby_screen == LOBBY_SCREEN_JOIN) {
+        snprintf(lobby_pw_saved_join_addr, sizeof(lobby_pw_saved_join_addr), "%s", lobby_address);
+    }
+    snprintf(lobby_pw_target, sizeof(lobby_pw_target), "%s", target ? target : "");
+    lobby_set_text_buffer("");
+    lobby_pw_row = PW_ROW_INPUT;
+    lobby_pw_side = false;
+    lobby_message = msg;
+    lobby_screen = LOBBY_SCREEN_PASSWORD;
+#ifndef _WIN32
+    SDL_StartTextInput();
+#endif
+}
+
+static void lobby_close_password_prompt(void) {
+    coop_set_session_password("");
+    lobby_set_text_buffer(lobby_pw_saved_join_addr);
+    lobby_screen = LOBBY_SCREEN_JOIN;
+    lobby_message = NULL;
 }
 
 static void lobby_open_browser(void) {
@@ -485,17 +555,19 @@ static void lobby_disable_online(void) {
 }
 
 static void lobby_step_host_row(int delta) {
+    int next = lobby_host_row;
     for (int tries = 0; tries < HOST_ROW_COUNT; ++tries) {
-        lobby_host_row = (lobby_host_row + delta + HOST_ROW_COUNT) % HOST_ROW_COUNT;
+        next = (next + delta + HOST_ROW_COUNT) % HOST_ROW_COUNT;
         if (!lobby_host_online &&
-            (lobby_host_row == HOST_ROW_PUBLIC ||
-             lobby_host_row == HOST_ROW_NAME ||
-             lobby_host_row == HOST_ROW_ACCEPT)) {
+            (next == HOST_ROW_PUBLIC ||
+             next == HOST_ROW_NAME ||
+             next == HOST_ROW_ACCEPT)) {
             continue;
         }
-        if (lobby_host_row == HOST_ROW_ACCEPT && coop_config_online_accepted()) continue;
+        if (next == HOST_ROW_ACCEPT && coop_config_online_accepted()) continue;
         break;
     }
+    lobby_host_focus_row(next);
     lobby_message = NULL;
 }
 
@@ -518,37 +590,43 @@ static bool lobby_click_coords(int x, int y, int clicks) {
 
     if (lobby_screen == LOBBY_SCREEN_HOST) {
         if (x >= 18 && x < 303 && y >= 35 && y < 51) {
-            lobby_host_row = HOST_ROW_ONLINE;
+            lobby_host_focus_row(HOST_ROW_ONLINE);
             lobby_host_online = !lobby_host_online;
             if (!lobby_host_online) lobby_host_public = false;
             PlaySnd_old(68);
             lobby_message = NULL;
         } else if (lobby_host_online && x >= 18 && x < 303 && y >= 51 && y < 68) {
-            lobby_host_row = HOST_ROW_PUBLIC;
+            lobby_host_focus_row(HOST_ROW_PUBLIC);
             lobby_host_public = !lobby_host_public;
             PlaySnd_old(68);
             lobby_message = NULL;
-        } else if (lobby_host_online && x >= 18 && x < 303 && y >= 78 && y < 99) {
-            lobby_host_row = HOST_ROW_NAME;
-            size_t i = lobby_text_left;
-            int pos = 24;
-            while (lobby_address[i]) {
-                int width = lobby_text_width(lobby_address[i]);
-                if (x < pos + (width + 1) / 2) break;
-                pos += width;
-                i = lobby_char_after(lobby_address, i);
-            }
-            lobby_caret = lobby_anchor = i;
+        } else if (lobby_host_online && x >= 18 && x < 186 && y >= 78 && y < 99) {
+            lobby_host_focus_row(HOST_ROW_NAME);
+            lobby_message = NULL;
+        } else if (x >= (lobby_host_online ? 190 : 18) && x < 303 && y >= 78 && y < 99) {
+            lobby_host_focus_row(HOST_ROW_PASSWORD);
             lobby_message = NULL;
         } else if (lobby_host_online && !coop_config_online_accepted() &&
                    x >= 18 && x < 303 && y >= 131 && y < 150) {
-            lobby_host_row = HOST_ROW_ACCEPT;
+            lobby_host_focus_row(HOST_ROW_ACCEPT);
             lobby_host_optin_checked = !lobby_host_optin_checked;
             PlaySnd_old(68);
             lobby_message = NULL;
         } else if (y >= 154 && y < 178) {
-            lobby_host_row = HOST_ROW_ACTIONS;
+            lobby_host_focus_row(HOST_ROW_ACTIONS);
             lobby_host_side = (x >= 190);
+            lobby_clicked = true;
+        }
+        return true;
+    }
+
+    if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+        if (x >= 18 && x < 303 && y >= 82 && y < 104) {
+            lobby_pw_row = PW_ROW_INPUT;
+            lobby_message = NULL;
+        } else if (y >= 132 && y < 164) {
+            lobby_pw_row = PW_ROW_ACTIONS;
+            lobby_pw_side = (x >= 175);
             lobby_clicked = true;
         }
         return true;
@@ -637,7 +715,8 @@ static bool lobby_handle_nav_key(int dir_v, int dir_h, bool repeat, bool down,
         }
         if (dir_h != 0) {
             if (!down) return true;
-            if (lobby_host_row == HOST_ROW_NAME && lobby_host_online) {
+            if ((lobby_host_row == HOST_ROW_NAME && lobby_host_online) ||
+                lobby_host_row == HOST_ROW_PASSWORD) {
                 lobby_edit_key_code(dir_h < 0 ? LOBBY_KEY_LEFT : LOBBY_KEY_RIGHT, true, extend, shortcut);
                 lobby_message = NULL;
             } else if (!repeat && nb_fade == 0) {
@@ -658,6 +737,33 @@ static bool lobby_handle_nav_key(int dir_v, int dir_h, bool repeat, bool down,
             return true;
         }
         if (edit_code != LOBBY_KEY_NONE && lobby_text_input_focused()) {
+            if (lobby_edit_key_code(edit_code, down, extend, shortcut)) {
+                lobby_message = NULL;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+        if (dir_v != 0) {
+            if (down && !repeat && nb_fade == 0) {
+                lobby_pw_row = (lobby_pw_row + 1) % PW_ROW_COUNT;
+                PlaySnd_old(68);
+            }
+            return true;
+        }
+        if (dir_h != 0) {
+            if (!down) return true;
+            if (lobby_pw_row == PW_ROW_INPUT) {
+                lobby_edit_key_code(dir_h < 0 ? LOBBY_KEY_LEFT : LOBBY_KEY_RIGHT, true, extend, shortcut);
+                lobby_message = NULL;
+            } else if (!repeat && nb_fade == 0) {
+                lobby_pw_side = (dir_h > 0);
+            }
+            return true;
+        }
+        if (edit_code != LOBBY_KEY_NONE && lobby_pw_row == PW_ROW_INPUT) {
             if (lobby_edit_key_code(edit_code, down, extend, shortcut)) {
                 lobby_message = NULL;
                 return true;
@@ -770,10 +876,20 @@ bool coop_lobby_win32_input(unsigned int msg, uintptr_t wparam, intptr_t lparam)
                 }
                 return true;
             }
-            if (lobby_screen == LOBBY_SCREEN_HOST && lobby_host_row == HOST_ROW_NAME &&
-                lobby_host_online) {
+            if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+                if (lobby_pw_row == PW_ROW_INPUT || ch != ' ') {
+                    char buf[2] = { (char)ch, '\0' };
+                    lobby_pw_row = PW_ROW_INPUT;
+                    if (strlen(lobby_address) < 32u) lobby_insert_text(buf);
+                }
+                return true;
+            }
+            if (lobby_screen == LOBBY_SCREEN_HOST &&
+                ((lobby_host_row == HOST_ROW_NAME && lobby_host_online) ||
+                 lobby_host_row == HOST_ROW_PASSWORD)) {
                 char buf[2] = { (char)ch, '\0' };
-                if (strlen(lobby_address) < 48u) lobby_insert_text(buf);
+                size_t limit = (lobby_host_row == HOST_ROW_PASSWORD) ? 32u : 48u;
+                if (strlen(lobby_address) < limit) lobby_insert_text(buf);
                 return true;
             }
         }
@@ -853,9 +969,18 @@ bool coop_lobby_input(const void* sdl_event) {
             }
             return true;
         }
-        if (lobby_screen == LOBBY_SCREEN_HOST && lobby_host_row == HOST_ROW_NAME &&
-            lobby_host_online) {
-            if (strlen(lobby_address) < 48u) lobby_insert_text(event->text.text);
+        if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+            if (lobby_pw_row == PW_ROW_INPUT || strcmp(event->text.text, " ") != 0) {
+                lobby_pw_row = PW_ROW_INPUT;
+                if (strlen(lobby_address) < 32u) lobby_insert_text(event->text.text);
+            }
+            return true;
+        }
+        if (lobby_screen == LOBBY_SCREEN_HOST &&
+            ((lobby_host_row == HOST_ROW_NAME && lobby_host_online) ||
+             lobby_host_row == HOST_ROW_PASSWORD)) {
+            size_t limit = (lobby_host_row == HOST_ROW_PASSWORD) ? 32u : 48u;
+            if (strlen(lobby_address) < limit) lobby_insert_text(event->text.text);
             return true;
         }
         return false;
@@ -964,13 +1089,28 @@ static void lobby_draw(void) {
         }
 
         if (lobby_host_online) {
-            /* Lobby Name heading with solid black pill background + editable box */
+            const char* name_txt = (lobby_host_text_field == 1) ? lobby_address : lobby_host_name;
+            const char* pw_txt = (lobby_host_text_field == 2) ? lobby_address : lobby_host_password;
+            char pw_mask[48];
+            size_t pw_len = strlen(pw_txt);
+            if (pw_len >= sizeof(pw_mask)) pw_len = sizeof(pw_mask) - 1u;
+            memset(pw_mask, '*', pw_len);
+            pw_mask[pw_len] = '\0';
+
+            /* Lobby Name (left) + optional Password (right) */
             DrawBlackBoxNormal(draw_buffer, 18, 70, 9, 56);
             lobby_draw_small_text(21, 72, "LOBBY NAME", 0x0f);
-            if (lobby_host_row == HOST_ROW_NAME) PlasmaBox(18, 81, 284, 15, 1);
-            DrawBlackBoxNormal(draw_buffer, 18, 80, 18, 284);
-            lobby_draw_text(lobby_address, 24, 94, 272, lobby_host_row == HOST_ROW_NAME);
-            if (!lobby_address[0]) display_text("/room name/", 160, 94, 2, 0);
+            if (lobby_host_row == HOST_ROW_NAME) PlasmaBox(18, 81, 166, 15, 1);
+            DrawBlackBoxNormal(draw_buffer, 18, 80, 18, 166);
+            lobby_draw_text(name_txt, 24, 94, 154, lobby_host_row == HOST_ROW_NAME);
+            if (!name_txt[0]) display_text("/lobby name/", 101, 94, 2, 0);
+
+            DrawBlackBoxNormal(draw_buffer, 190, 70, 9, 46);
+            lobby_draw_small_text(193, 72, "PASSWORD", 0x0f);
+            if (lobby_host_row == HOST_ROW_PASSWORD) PlasmaBox(190, 81, 112, 15, 1);
+            DrawBlackBoxNormal(draw_buffer, 190, 80, 18, 112);
+            lobby_draw_text(pw_mask, 196, 94, 100, lobby_host_row == HOST_ROW_PASSWORD);
+            if (!pw_mask[0]) display_text("/optional/", 246, 94, 2, 0);
 
             /* Disclaimer / status box */
             DrawBlackBoxNormal(draw_buffer, 18, 102, 48, 284);
@@ -990,9 +1130,23 @@ static void lobby_draw(void) {
                 lobby_draw_small_centered(126, "SHARE THE 6-CHAR CODE FROM THE PAUSE MENU.", 0x0f);
             }
         } else {
-            DrawBlackBoxNormal(draw_buffer, 18, 76, 74, 284);
-            lobby_draw_small_centered(102, "LOCAL NETWORK / DIRECT-IP ONLY.", 0x0f);
-            lobby_draw_small_centered(116, "NO CONNECTION TO ANY ONLINE SERVER.", 0x0f);
+            const char* pw_txt = (lobby_host_text_field == 2) ? lobby_address : lobby_host_password;
+            char pw_mask[48];
+            size_t pw_len = strlen(pw_txt);
+            if (pw_len >= sizeof(pw_mask)) pw_len = sizeof(pw_mask) - 1u;
+            memset(pw_mask, '*', pw_len);
+            pw_mask[pw_len] = '\0';
+
+            DrawBlackBoxNormal(draw_buffer, 18, 70, 9, 96);
+            lobby_draw_small_text(21, 72, "PASSWORD (OPTIONAL)", 0x0f);
+            if (lobby_host_row == HOST_ROW_PASSWORD) PlasmaBox(18, 81, 284, 15, 1);
+            DrawBlackBoxNormal(draw_buffer, 18, 80, 18, 284);
+            lobby_draw_text(pw_mask, 24, 94, 272, lobby_host_row == HOST_ROW_PASSWORD);
+            if (!pw_mask[0]) display_text("/optional/", 160, 94, 2, 0);
+
+            DrawBlackBoxNormal(draw_buffer, 18, 102, 48, 284);
+            lobby_draw_small_centered(116, "LOCAL NETWORK / DIRECT-IP ONLY.", 0x0f);
+            lobby_draw_small_centered(128, "NO CONNECTION TO ANY ONLINE SERVER.", 0x0f);
         }
 
         lobby_button("/start hosting/", 102, 168,
@@ -1000,6 +1154,32 @@ static void lobby_draw(void) {
         lobby_button("/back/", 248, 168,
                      lobby_host_row == HOST_ROW_ACTIONS && lobby_host_side);
         if (lobby_message) display_text(lobby_message, 160, 188, 2, 1);
+        return;
+    }
+
+    if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+        char pw_mask[48];
+        size_t pw_len = strlen(lobby_address);
+        if (pw_len >= sizeof(pw_mask)) pw_len = sizeof(pw_mask) - 1u;
+        memset(pw_mask, '*', pw_len);
+        pw_mask[pw_len] = '\0';
+
+        display_text("/lobby password/", 160, 36, 1, 0);
+        DrawBlackBoxNormal(draw_buffer, 18, 56, 20, 284);
+        char line[64];
+        snprintf(line, sizeof(line), "TARGET: %.40s", lobby_pw_target);
+        lobby_draw_small_centered(63, line, 0x0f);
+
+        if (lobby_pw_row == PW_ROW_INPUT) PlasmaBox(18, 85, 284, 15, 1);
+        DrawBlackBoxNormal(draw_buffer, 18, 84, 18, 284);
+        lobby_draw_text(pw_mask, 24, 98, 272, lobby_pw_row == PW_ROW_INPUT);
+        if (!pw_mask[0]) display_text("/enter password/", 160, 98, 2, 0);
+
+        lobby_button("/join/", 106, 148,
+                     lobby_pw_row == PW_ROW_ACTIONS && !lobby_pw_side);
+        lobby_button("/back/", 238, 148,
+                     lobby_pw_row == PW_ROW_ACTIONS && lobby_pw_side);
+        if (lobby_message) display_text(lobby_message, 160, 178, 2, 1);
         return;
     }
 
@@ -1061,7 +1241,8 @@ static void lobby_draw(void) {
                 PlasmaBox(on_pin ? 271 : 21, y + 3, on_pin ? 27 : 244, 12, 1);
             }
             if (row->online) {
-                lobby_draw_text(row->label, 26, y + 14, 198, false);
+                lobby_draw_text(row->label, 26, y + 14, row->has_password ? 182 : 198, false);
+                if (row->has_password) lobby_draw_small_text(212, y + 6, "PW", 0x0f);
                 lobby_draw_small_text(228, y + 6, "ONL", 0x0f);
                 lobby_draw_small_text(250, y + 6, row->meta, 0x0f);
             } else {
@@ -1168,7 +1349,7 @@ static void lobby_activate_host(void) {
         if (lobby_host_online) lobby_host_public = !lobby_host_public;
         return;
     }
-    if (lobby_host_row == HOST_ROW_NAME) {
+    if (lobby_host_row == HOST_ROW_NAME || lobby_host_row == HOST_ROW_PASSWORD) {
         lobby_step_host_row(1);
         return;
     }
@@ -1181,6 +1362,8 @@ static void lobby_activate_host(void) {
         lobby_close_host_screen();
         return;
     }
+    lobby_host_flush_field();
+    coop_set_session_password(lobby_host_password);
     if (!lobby_host_online) {
         lobby_close_host_screen();
         if (coop_menu_open(true, NULL, 0u)) {
@@ -1193,13 +1376,13 @@ static void lobby_activate_host(void) {
     }
     if (!coop_config_online_accepted()) {
         if (!lobby_host_optin_checked) {
-            lobby_host_row = HOST_ROW_ACCEPT;
+            lobby_host_focus_row(HOST_ROW_ACCEPT);
             lobby_message = "/accept disclaimer first/";
             return;
         }
         coop_config_set_online_accepted(true);
     }
-    if (!coop_start_host_online(lobby_host_public, lobby_address)) {
+    if (!coop_start_host_online(lobby_host_public, lobby_host_name)) {
         snprintf(lobby_err_buf, sizeof(lobby_err_buf), "/%s/",
                  coop_online_error_message()[0] ? coop_online_error_message() : "could not host online");
         lobby_message = lobby_err_buf;
@@ -1236,6 +1419,19 @@ static void lobby_activate(void) {
         return;
     }
 
+    if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+        if (lobby_pw_row == PW_ROW_ACTIONS && lobby_pw_side) {
+            lobby_close_password_prompt();
+            return;
+        }
+        coop_set_session_password(lobby_address);
+        char target[LOBBY_ENDPOINT_SIZE];
+        snprintf(target, sizeof(target), "%s", lobby_pw_target);
+        lobby_set_text_buffer(lobby_pw_saved_join_addr);
+        lobby_join(target);
+        return;
+    }
+
     if (lobby_screen == LOBBY_SCREEN_JOIN) {
         lobby_server_t* row = lobby_selected_server();
         if (lobby_choice == LOBBY_ENABLE_ONLINE && !coop_config_online_accepted()) {
@@ -1255,7 +1451,10 @@ static void lobby_activate(void) {
             lobby_pin(address, true);
         } else if (lobby_choice == LOBBY_ACTIONS && lobby_side) {
             lobby_pin(lobby_address, false);
+        } else if (row && row->online && row->has_password) {
+            lobby_open_password_prompt(row->address, NULL);
         } else {
+            coop_set_session_password("");
             lobby_join(row ? row->address : lobby_address);
         }
         return;
@@ -1289,6 +1488,8 @@ static void lobby_command(void) {
         } else if (lobby_screen == LOBBY_SCREEN_CONNECTING) {
             coop_menu_close();
             lobby_screen = LOBBY_SCREEN_JOIN;
+        } else if (lobby_screen == LOBBY_SCREEN_PASSWORD) {
+            lobby_close_password_prompt();
         } else if (lobby_screen == LOBBY_SCREEN_OPTIN_JOIN) {
             lobby_screen = LOBBY_SCREEN_JOIN;
         } else if (lobby_screen == LOBBY_SCREEN_HOST) {
@@ -1307,6 +1508,13 @@ static void lobby_command(void) {
             lobby_screen = LOBBY_SCREEN_TITLE;
             menuEtape = 3;
             sortie_options = 1;
+        } else if (coop_client_reject_reason() == COOP_WELCOME_BAD_PASSWORD ||
+                   coop_client_reject_reason() == COOP_WELCOME_NEED_PASSWORD) {
+            uint8_t reason = coop_client_reject_reason();
+            coop_menu_close();
+            lobby_open_password_prompt(
+                lobby_target,
+                reason == COOP_WELCOME_BAD_PASSWORD ? "/wrong password/" : "/password required/");
         } else if (coop_online_has_error()) {
             snprintf(lobby_err_buf, sizeof(lobby_err_buf), "/%s/",
                      coop_online_error_message()[0] ? coop_online_error_message() : "could not create room");
@@ -1326,6 +1534,13 @@ static void lobby_command(void) {
             lobby_close_browser();
             menuEtape = 3;
             sortie_options = 1;
+        } else if (coop_client_reject_reason() == COOP_WELCOME_BAD_PASSWORD ||
+                   coop_client_reject_reason() == COOP_WELCOME_NEED_PASSWORD) {
+            uint8_t reason = coop_client_reject_reason();
+            coop_menu_close();
+            lobby_open_password_prompt(
+                lobby_target,
+                reason == COOP_WELCOME_BAD_PASSWORD ? "/wrong password/" : "/password required/");
         } else if (coop_online_has_error()) {
             snprintf(lobby_err_buf, sizeof(lobby_err_buf), "/%s/",
                      coop_online_error_message()[0] ? coop_online_error_message() : "could not join room");

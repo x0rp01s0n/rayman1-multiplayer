@@ -84,6 +84,7 @@ size_t coop_encode_hello(const coop_hello_t* msg, uint8_t* out, size_t cap) {
     ww_u32(&w, msg->account_id);
     ww_u32(&w, msg->build_hash);
     ww_u8(&w, msg->preferred_color);
+    ww_u32(&w, msg->password_hash);
     return w.overflow ? 0u : w.pos;
 }
 
@@ -95,6 +96,9 @@ bool coop_decode_hello(const uint8_t* in, size_t len, coop_hello_t* out) {
     out->account_id = wr_u32(&r);
     out->build_hash = wr_u32(&r);
     out->preferred_color = wr_u8(&r);
+    if (r.pos + 4u <= r.len) {
+        out->password_hash = wr_u32(&r);
+    }
     return !r.underflow;
 }
 

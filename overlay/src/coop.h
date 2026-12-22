@@ -108,6 +108,14 @@ bool coop_start_client(const char* host_addr, uint16_t port, uint32_t account_id
 void coop_stop(void);
 
 /* Online Co-op (coop-forwarder) & persistent Opt-In config */
+#define COOP_WELCOME_REJECTED      0u
+#define COOP_WELCOME_ACCEPTED      1u
+#define COOP_WELCOME_BAD_PASSWORD  2u
+#define COOP_WELCOME_NEED_PASSWORD 3u
+
+void coop_set_session_password(const char* password);
+bool coop_has_session_password(void);
+uint8_t coop_client_reject_reason(void);
 bool coop_config_online_accepted(void);
 void coop_config_set_online_accepted(bool accepted);
 bool coop_config_censor_code(void);

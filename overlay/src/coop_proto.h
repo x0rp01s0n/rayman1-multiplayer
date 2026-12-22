@@ -87,6 +87,7 @@ typedef struct coop_hello_t {
     uint32_t account_id;
     uint32_t build_hash;
     uint8_t preferred_color;
+    uint32_t password_hash;
 } coop_hello_t;
 
 typedef struct coop_welcome_t {

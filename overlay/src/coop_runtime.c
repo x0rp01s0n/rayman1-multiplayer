@@ -13,6 +13,30 @@ static uint32_t coop_build_hash(void) {
     return 0x52314332u; /* "R1C2" */
 }
 
+static uint32_t s_session_password_hash = 0u;
+static uint8_t s_client_reject_reason = 0u;
+
+void coop_set_session_password(const char* password) {
+    if (password == NULL || password[0] == '\0') {
+        s_session_password_hash = 0u;
+        return;
+    }
+    uint32_t h = 0x811C9DC5u ^ 0x52315057u;
+    for (const unsigned char* p = (const unsigned char*)password; *p != '\0'; ++p) {
+        h ^= (uint32_t)(*p);
+        h *= 0x01000193u;
+    }
+    s_session_password_hash = (h == 0u) ? 1u : h;
+}
+
+bool coop_has_session_password(void) {
+    return s_session_password_hash != 0u;
+}
+
+uint8_t coop_client_reject_reason(void) {
+    return s_client_reject_reason;
+}
+
 /* --- Bitmask packing for finBosslevel and shared RayEvts --- */
 
 uint16_t coop_pack_fin_boss_mask(void) {
@@ -345,6 +369,7 @@ void coop_stop(void) {
         TextDark2_Affiche = false;
     }
     coop_online_session_cleanup();
+    s_client_reject_reason = 0u;
     coop_lan_close(&g_coop.lan);
     coop_udp_close(&g_coop.udp);
     memset(&g_coop, 0, sizeof(g_coop));
@@ -1994,6 +2019,19 @@ static void host_handle_hello(const coop_addr_t* src, const uint8_t* payload, si
     coop_hello_t hello;
     if (!coop_decode_hello(payload, len, &hello)) return;
 
+    if (s_session_password_hash != 0u && hello.password_hash != s_session_password_hash) {
+        coop_welcome_t rej;
+        memset(&rej, 0, sizeof(rej));
+        rej.accepted = (hello.password_hash == 0u) ? COOP_WELCOME_NEED_PASSWORD
+                                                   : COOP_WELCOME_BAD_PASSWORD;
+        uint8_t buf[COOP_NET_MAX_PAYLOAD];
+        size_t n = coop_encode_welcome(&rej, buf, sizeof(buf));
+        if (n > 0u) {
+            (void)coop_net_send_unreliable(&g_coop.udp, src, NULL, COOP_MSG_WELCOME, 0u, buf, n);
+        }
+        return;
+    }
+
     coop_peer_conn_t* peer = host_find_peer_by_addr(src);
     if (peer == NULL) {
         /* Reuse existing slot for same account_id (reconnect) or allocate free slot */
@@ -2639,13 +2677,15 @@ static void client_poll_network(uint64_t now) {
     uint8_t dgram[COOP_NET_MAX_DGRAM];
     coop_addr_t src;
 
-    if (!g_coop.connected && coop_online_is_room_ready() && now >= g_coop.last_hello_ms + 250u) {
+    if (!g_coop.connected && s_client_reject_reason == 0u &&
+        coop_online_is_room_ready() && now >= g_coop.last_hello_ms + 250u) {
         g_coop.last_hello_ms = now;
         coop_hello_t hello;
         hello.protocol_version = COOP_PROTOCOL_VERSION;
         hello.account_id = g_coop.local_account_id;
         hello.build_hash = coop_build_hash();
         hello.preferred_color = g_coop.local_color;
+        hello.password_hash = s_session_password_hash;
         uint8_t buf[COOP_NET_MAX_PAYLOAD];
         size_t n = coop_encode_hello(&hello, buf, sizeof(buf));
         if (n > 0u) {
@@ -2672,29 +2712,35 @@ static void client_poll_network(uint64_t now) {
         switch (msg_type) {
             case COOP_MSG_WELCOME: {
                 coop_welcome_t wel;
-                if (coop_decode_welcome(payload, payload_len, &wel) && wel.accepted) {
-                    g_coop.connected = true;
-                    g_coop.local_slot = wel.assigned_slot;
-                    g_coop.local_color = wel.assigned_color;
-                    g_coop.occupied_color_mask = wel.occupied_color_mask;
-                    g_coop.world_epoch = wel.epoch;
-                    if (getenv("RAYMAN_COOP_CHARACTER_PICKER") != NULL) {
-                        g_coop.character_picker_auto_pending = true;
+                if (coop_decode_welcome(payload, payload_len, &wel)) {
+                    if (wel.accepted == COOP_WELCOME_ACCEPTED) {
+                        g_coop.connected = true;
+                        s_client_reject_reason = 0u;
+                        g_coop.local_slot = wel.assigned_slot;
+                        g_coop.local_color = wel.assigned_color;
+                        g_coop.occupied_color_mask = wel.occupied_color_mask;
+                        g_coop.world_epoch = wel.epoch;
+                        if (getenv("RAYMAN_COOP_CHARACTER_PICKER") != NULL) {
+                            g_coop.character_picker_auto_pending = true;
+                        }
+                        status_bar.lives = wel.team_lives;
+                        status_bar.num_wiz = wel.team_tings;
+                        coop_unpack_fin_boss_mask(wel.fin_boss_mask);
+                        coop_unpack_ray_evts_mask(wel.ray_evts_mask);
+                        if (!wel.in_world_map && wel.world > 0u) {
+                            g_coop.pending_world = (int16_t)wel.world;
+                            g_coop.pending_level = (int16_t)wel.level;
+                            g_coop.pending_epoch = wel.epoch;
+                            g_coop.world_map_enter_requested = true;
+                            g_coop.level_change_pending = true;
+                            g_coop.late_join_warp_pending = true;
+                        }
+                        fprintf(stderr, "[coop] joined as slot %u (color %u)\n",
+                                (unsigned)g_coop.local_slot, (unsigned)g_coop.local_color);
+                    } else if (wel.accepted == COOP_WELCOME_BAD_PASSWORD ||
+                               wel.accepted == COOP_WELCOME_NEED_PASSWORD) {
+                        s_client_reject_reason = wel.accepted;
                     }
-                    status_bar.lives = wel.team_lives;
-                    status_bar.num_wiz = wel.team_tings;
-                    coop_unpack_fin_boss_mask(wel.fin_boss_mask);
-                    coop_unpack_ray_evts_mask(wel.ray_evts_mask);
-                    if (!wel.in_world_map && wel.world > 0u) {
-                        g_coop.pending_world = (int16_t)wel.world;
-                        g_coop.pending_level = (int16_t)wel.level;
-                        g_coop.pending_epoch = wel.epoch;
-                        g_coop.world_map_enter_requested = true;
-                        g_coop.level_change_pending = true;
-                        g_coop.late_join_warp_pending = true;
-                    }
-                    fprintf(stderr, "[coop] joined as slot %u (color %u)\n",
-                            (unsigned)g_coop.local_slot, (unsigned)g_coop.local_color);
                 }
                 break;
             }

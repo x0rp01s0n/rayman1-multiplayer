@@ -245,7 +245,8 @@ bool coop_start_host_online(bool is_public, const char* room_name) {
     s_session_error = false;
     s_session_err_msg[0] = '\0';
     s_session_room_code[0] = '\0';
-    snprintf(s_session_last_desc, sizeof(s_session_last_desc), "%s", "World Map");
+    snprintf(s_session_last_desc, sizeof(s_session_last_desc), "%s",
+             coop_has_session_password() ? "PW=1 World Map" : "World Map");
 
     if (coopnet_create_room(net, COOP_MAX_PLAYERS, is_public, clean_name, s_session_last_desc) == 0u) {
         coop_stop();
@@ -373,8 +374,14 @@ static void coop_online_session_tick(void) {
 
 void coop_online_update_description(const char* desc) {
     if (!coop_is_host() || g_coop.udp.relay == NULL || !s_session_room_ready) return;
+    char raw[COOPNET_MAX_DESC_LEN + 1];
     char clean[COOPNET_MAX_DESC_LEN + 1];
-    coop_online_sanitize_text(desc, clean, sizeof(clean), "Playing");
+    if (coop_has_session_password()) {
+        snprintf(raw, sizeof(raw), "PW=1 %s", desc ? desc : "Playing");
+    } else {
+        snprintf(raw, sizeof(raw), "%s", desc ? desc : "Playing");
+    }
+    coop_online_sanitize_text(raw, clean, sizeof(clean), "Playing");
     if (strcmp(clean, s_session_last_desc) == 0) return;
     snprintf(s_session_last_desc, sizeof(s_session_last_desc), "%s", clean);
     coopnet_room_update_t upd;
