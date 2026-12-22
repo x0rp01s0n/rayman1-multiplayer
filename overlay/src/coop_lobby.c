@@ -193,6 +193,77 @@ static bool lobby_optin_side = false; /* false = Join, true = Back */
 static bool lobby_optin_checked = false;
 static char lobby_pending_code[16];
 
+/* Save Select screen mouse & click-to-copy banner state */
+static bool s_save_mouse_active = false;
+static int s_save_mouse_action = 0;
+static u32 s_save_code_copied_ms = 0u;
+
+void coop_save_mouse_set_active(bool active) {
+    s_save_mouse_active = active;
+    s_save_mouse_action = 0;
+    if (!active) s_save_code_copied_ms = 0u;
+}
+
+int coop_save_consume_action(void) {
+    int a = s_save_mouse_action;
+    s_save_mouse_action = 0;
+    return a;
+}
+
+static u32 lobby_ticks_ms(void);
+
+static bool lobby_save_click_coords(int x, int y, int clicks) {
+    if (!s_save_mouse_active || nb_fade != 0 || msg_box_being_displayed) return false;
+    /* Top-left BACK button */
+    if (x >= 4 && x < 40 && y >= 0 && y < 16) {
+        MENU_RETURN = 1;
+        PlaySnd_old(77);
+        return true;
+    }
+    /* Top Online Room Code (Click to Copy) banner */
+    if (coop_is_host() && coop_online_is_session_online() &&
+        coop_online_room_code()[0] != '\0' &&
+        x >= 44 && x < 316 && y >= 0 && y < 16) {
+        if (lobby_clipboard_set(coop_online_room_code())) {
+            s_save_code_copied_ms = lobby_ticks_ms();
+            PlaySnd_old(68);
+        }
+        return true;
+    }
+    /* Bottom action buttons: COPY / ERASE / START */
+    if (y >= debut_sortie - 22 && y <= debut_sortie + 6) {
+        TempsDemo = 0;
+        if (x < 105) {
+            positionx2 = 1;
+            s_save_mouse_action = 1;
+        } else if (x < 210) {
+            positionx2 = 2;
+            s_save_mouse_action = 2;
+        } else {
+            positionx2 = 3;
+            s_save_mouse_action = 3;
+        }
+        return true;
+    }
+    /* Save slot rows (1..NBRE_SAVE) */
+    int row_step = ecarty + 23;
+    int top_y = debut_options - 22;
+    if (row_step > 0 && y >= top_y && y < top_y + NBRE_SAVE * row_step) {
+        int slot = (y - top_y) / row_step + 1;
+        if (slot >= 1 && slot <= NBRE_SAVE) {
+            positiony = (s16)slot;
+            TempsDemo = 0;
+            PlaySnd_old(68);
+            if (clicks >= 2) {
+                positionx2 = 3;
+                s_save_mouse_action = 3;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 static void lobby_command(void);
 
 static int lobby_visible_servers(void) {
@@ -654,6 +725,17 @@ bool coop_lobby_input(const void* sdl_event) {
 }
 
 bool coop_lobby_win32_input(unsigned int msg, uintptr_t wparam, intptr_t lparam) {
+    if (s_save_mouse_active && (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && nb_fade == 0) {
+        int w = global_app_state.client_width;
+        int h = global_app_state.client_height;
+        if (w > 0 && h > 0) {
+            int cx = (int)(s16)(lparam & 0xFFFF);
+            int cy = (int)(s16)((lparam >> 16) & 0xFFFF);
+            int x = cx * SCREEN_WIDTH / w;
+            int y = cy * SCREEN_HEIGHT / h;
+            if (lobby_save_click_coords(x, y, msg == WM_LBUTTONDBLCLK ? 2 : 1)) return true;
+        }
+    }
     if (pDO_COMMANDE != lobby_command || sortie_options ||
         lobby_screen == LOBBY_SCREEN_CONNECTING || lobby_screen == LOBBY_SCREEN_CREATING) {
         return false;
@@ -741,6 +823,16 @@ static bool lobby_click(const SDL_MouseButtonEvent* click) {
 
 bool coop_lobby_input(const void* sdl_event) {
     const SDL_Event* event = (const SDL_Event*)sdl_event;
+    if (s_save_mouse_active && event->type == SDL_MOUSEBUTTONDOWN &&
+        event->button.button == SDL_BUTTON_LEFT && nb_fade == 0) {
+        int w, h;
+        SDL_GetWindowSize(global_app_state.sdl.window, &w, &h);
+        if (w > 0 && h > 0) {
+            int x = event->button.x * SCREEN_WIDTH / w;
+            int y = event->button.y * SCREEN_HEIGHT / h;
+            if (lobby_save_click_coords(x, y, event->button.clicks)) return true;
+        }
+    }
     if (pDO_COMMANDE != lobby_command || sortie_options ||
         lobby_screen == LOBBY_SCREEN_CONNECTING || lobby_screen == LOBBY_SCREEN_CREATING) {
         return false;
@@ -872,9 +964,9 @@ static void lobby_draw(void) {
         }
 
         if (lobby_host_online) {
-            /* Room Name heading with solid black pill background + editable box */
-            DrawBlackBoxNormal(draw_buffer, 18, 70, 9, 26);
-            lobby_draw_small_text(21, 72, "NAME", 0x0f);
+            /* Lobby Name heading with solid black pill background + editable box */
+            DrawBlackBoxNormal(draw_buffer, 18, 70, 9, 56);
+            lobby_draw_small_text(21, 72, "LOBBY NAME", 0x0f);
             if (lobby_host_row == HOST_ROW_NAME) PlasmaBox(18, 81, 284, 15, 1);
             DrawBlackBoxNormal(draw_buffer, 18, 80, 18, 284);
             lobby_draw_text(lobby_address, 24, 94, 272, lobby_host_row == HOST_ROW_NAME);
@@ -1291,17 +1383,27 @@ static void lobby_init(void) {
 }
 
 void coop_draw_save_room_code_banner(void) {
+    /* Clickable BACK button top-left */
+    DrawBlackBoxNormal(draw_buffer, 4, 2, 11, 34);
+    lobby_draw_small_text(11, 5, "BACK", 0x0f);
+
     if (!coop_is_host() || !coop_online_is_session_online()) return;
     const char* code = coop_online_room_code();
     if (!code || !code[0]) return;
-    char line[48];
-    if (coop_config_censor_code()) {
-        snprintf(line, sizeof(line), "ONLINE ROOM CODE: ******");
+    bool copied = (s_save_code_copied_ms != 0u &&
+                   lobby_ticks_ms() - s_save_code_copied_ms < 2000u);
+    char line[64];
+    if (copied) {
+        snprintf(line, sizeof(line), "CODE COPIED TO CLIPBOARD!");
+    } else if (coop_config_censor_code()) {
+        snprintf(line, sizeof(line), "ROOM CODE: ****** (CLICK TO COPY)");
     } else {
-        snprintf(line, sizeof(line), "ONLINE ROOM CODE: %s", code);
+        snprintf(line, sizeof(line), "ROOM CODE: %s (CLICK TO COPY)", code);
     }
-    DrawBlackBoxNormal(draw_buffer, 76, 2, 11, 168);
-    lobby_draw_small_centered(5, line, 0x0f);
+    if (copied) PlasmaBox(44, 2, 272, 11, 1);
+    else DrawBlackBoxNormal(draw_buffer, 44, 2, 11, 272);
+    int w = (int)strlen(line) * 5 - 1;
+    lobby_draw_small_text(44 + (272 - w) / 2, 5, line, 0x0f);
 }
 
 void coop_lobby_network_frame(void) {
