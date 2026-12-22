@@ -433,7 +433,8 @@ void coop_character_picker_mark_opened(void) {
 void coop_parse_args(int argc, char** argv) {
     bool want_host = false;
     bool want_client = false;
-    bool want_menu = false;
+    bool want_menu = true;
+    bool explicit_menu = false;
     const char* bind_ip = NULL;
     const char* connect_str = NULL;
     uint16_t port = COOP_DEFAULT_PORT;
@@ -442,9 +443,12 @@ void coop_parse_args(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--coop-menu") == 0) {
             want_menu = true;
+            explicit_menu = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 account = (uint32_t)strtoul(argv[++i], NULL, 10);
             }
+        } else if (strcmp(argv[i], "--no-coop-menu") == 0 || strcmp(argv[i], "--solo") == 0) {
+            want_menu = false;
         } else if (strcmp(argv[i], "--coop-host") == 0) {
             want_host = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -464,6 +468,9 @@ void coop_parse_args(int argc, char** argv) {
         }
     }
 
+    if ((want_host || want_client) && !explicit_menu) {
+        want_menu = false;
+    }
     g_coop.menu_enabled = want_menu;
     g_coop.local_account_id = account;
 
