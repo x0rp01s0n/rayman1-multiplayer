@@ -337,6 +337,14 @@ bool coop_host_push_target_for_obj(void* obj_ptr, void* saved_state_buf) {
         return false;
     }
 
+    /* Magician (bonus level gate) mutates real Host ray state (main_etat=3 cutscene,
+       ray.flags.hurtbyfist 200-frame return cooldown) and triggers the shared bonus-level
+       transition; never swap to a shadow Guest or Host gets stranded in main_etat=3 or loses
+       the post-bonus cooldown. */
+    if (obj->type == TYPE_5_WIZARD1) {
+        return false;
+    }
+
     uint8_t slot;
     if (obj->type == TYPE_212_DARK && corde_dark_obj_id != -1 && obj->main_etat == 0 &&
         obj->sub_etat >= 26 && obj->sub_etat <= 29) {
@@ -372,7 +380,7 @@ void coop_host_pop_target_for_obj(void* saved_state_buf) {
 void coop_host_update_detect_zone_all_players(void* obj_ptr) {
     obj_t* obj = (obj_t*)obj_ptr;
     if (obj == NULL) return;
-    if (!coop_is_host() || obj->type == TYPE_153_FEE) {
+    if (!coop_is_host() || obj->type == TYPE_153_FEE || obj->type == TYPE_5_WIZARD1) {
         SET_DETECT_ZONE_FLAG(obj);
         return;
     }
