@@ -104,9 +104,21 @@ static void coop_push_guest_slot(uint8_t slot, coop_target_saved_t* saved) {
     GET_RAY_ZDC(&ray, &ray_zdc_x, &ray_zdc_y, &ray_zdc_w, &ray_zdc_h);
 }
 
+static uint8_t s_wizard_owner_slot = 0u;
+
 static void coop_pop_guest_slot(coop_target_saved_t* saved) {
     if (saved == NULL || !saved->active) return;
+    bool wizard_set_hurtbyfist = (saved->target_obj != NULL &&
+                                  saved->target_obj->type == TYPE_5_WIZARD1 &&
+                                  ray.flags.hurtbyfist != 0);
+    if (saved->target_obj != NULL && saved->target_obj->type == TYPE_5_WIZARD1 &&
+        saved->target_obj->sub_etat >= 2 && saved->target_obj->sub_etat <= 5) {
+        s_wizard_owner_slot = saved->slot;
+    }
     ray = saved->ray_saved;
+    if (wizard_set_hurtbyfist) {
+        ray.flags.hurtbyfist = 1;
+    }
     ray_zdc_x = saved->zdc_x;
     ray_zdc_y = saved->zdc_y;
     ray_zdc_w = saved->zdc_w;
@@ -337,12 +349,45 @@ bool coop_host_push_target_for_obj(void* obj_ptr, void* saved_state_buf) {
         return false;
     }
 
-    /* Magician (bonus level gate) mutates real Host ray state (main_etat=3 cutscene,
-       ray.flags.hurtbyfist 200-frame return cooldown) and triggers the shared bonus-level
-       transition; never swap to a shadow Guest or Host gets stranded in main_etat=3 or loses
-       the post-bonus cooldown. */
+    /* Magician (bonus level gate): allow Host OR any Guest to trigger it like vanilla,
+       but lock the target once the cutscene (sub_etat 2..5) starts so another player jumping
+       nearby can never steal focus or reset sub_etat (leaving Host frozen in main_etat=3),
+       and always keep the 200-frame post-bonus cooldown (sub_etat 11 / hurtbyfist) on Host. */
     if (obj->type == TYPE_5_WIZARD1) {
-        return false;
+        if (obj->sub_etat == 11 || ray.flags.hurtbyfist) {
+            s_wizard_owner_slot = 0u;
+            return false;
+        }
+        if (obj->sub_etat >= 2 && obj->sub_etat <= 5) {
+            if (s_wizard_owner_slot == 0u || s_wizard_owner_slot >= COOP_MAX_PLAYERS) {
+                return false;
+            }
+            coop_push_guest_slot(s_wizard_owner_slot, saved);
+            /* Keep main_etat=3 pinned during guest-triggered cutscene so TEST_WIZARD finishes */
+            ray.main_etat = 3;
+            saved->target_obj = obj;
+            calc_obj_pos(obj);
+            return true;
+        }
+        s_wizard_owner_slot = 0u;
+        if (coop_slot_is_alive_for_target(0u) && dist_sq_to_slot(obj, 0u) <= (int64_t)90 * 90) {
+            return false;
+        }
+        uint8_t best_guest = 0u;
+        int64_t best_d2 = (int64_t)90 * 90 + 1;
+        for (uint8_t s = 1u; s < COOP_MAX_PLAYERS; ++s) {
+            if (!coop_slot_is_alive_for_target(s)) continue;
+            int64_t d2 = dist_sq_to_slot(obj, s);
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best_guest = s;
+            }
+        }
+        if (best_guest == 0u) return false;
+        coop_push_guest_slot(best_guest, saved);
+        saved->target_obj = obj;
+        calc_obj_pos(obj);
+        return true;
     }
 
     uint8_t slot;
@@ -380,9 +425,19 @@ void coop_host_pop_target_for_obj(void* saved_state_buf) {
 void coop_host_update_detect_zone_all_players(void* obj_ptr) {
     obj_t* obj = (obj_t*)obj_ptr;
     if (obj == NULL) return;
-    if (!coop_is_host() || obj->type == TYPE_153_FEE || obj->type == TYPE_5_WIZARD1) {
+    if (!coop_is_host() || obj->type == TYPE_153_FEE) {
         SET_DETECT_ZONE_FLAG(obj);
         return;
+    }
+    if (obj->type == TYPE_5_WIZARD1) {
+        if (obj->sub_etat == 11 || ray.flags.hurtbyfist) {
+            SET_DETECT_ZONE_FLAG(obj);
+            return;
+        }
+        if (obj->sub_etat >= 2 && obj->sub_etat <= 5) {
+            obj->detect_zone_flag = 1;
+            return;
+        }
     }
 
     u8 prev_flag = obj->detect_zone_flag;
